@@ -1,9 +1,11 @@
 """Integration tests for application health endpoints and API documentation."""
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.dependencies import get_app_settings
+from app.api.dependencies import get_ai_service, get_app_settings, get_whatsapp_service
 from app.core.config import Settings
 from app.main import app
 
@@ -37,20 +39,41 @@ async def test_health_endpoint_default(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_endpoint_with_connectivity_check(async_client: AsyncClient) -> None:
+async def test_health_endpoint_with_connectivity_check(
+    mock_settings: Settings,
+) -> None:
     """Verify health endpoint populates connected status when query param is True."""
-    response = await async_client.get("/api/v1/health?check_connectivity=true")
-    assert response.status_code == 200
+    mock_ai = MagicMock()
+    mock_ai.check_all_connections = AsyncMock(
+        return_value={"openai": True, "gemini": True, "openrouter": False}
+    )
 
-    payload = response.json()
-    data = payload["data"]
-    providers = data["providers"]
+    mock_wa = MagicMock()
+    mock_wa.check_connection = AsyncMock(return_value=True)
 
-    # Connected field must be a boolean (True/False) instead of None
-    assert isinstance(providers["whatsapp"]["connected"], bool)
-    assert isinstance(providers["openai"]["connected"], bool)
-    assert isinstance(providers["gemini"]["connected"], bool)
-    assert isinstance(providers["openrouter"]["connected"], bool)
+    app.dependency_overrides[get_app_settings] = lambda: mock_settings
+    app.dependency_overrides[get_ai_service] = lambda: mock_ai
+    app.dependency_overrides[get_whatsapp_service] = lambda: mock_wa
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/api/v1/health?check_connectivity=true")
+        assert response.status_code == 200
+
+        payload = response.json()
+        data = payload["data"]
+        providers = data["providers"]
+
+        assert providers["whatsapp"]["connected"] is True
+        assert providers["whatsapp"]["status"] == "connected"
+        assert providers["openai"]["connected"] is True
+        assert providers["openai"]["status"] == "connected"
+        assert providers["gemini"]["connected"] is True
+        assert providers["gemini"]["status"] == "connected"
+        assert providers["openrouter"]["connected"] is False
+        assert providers["openrouter"]["status"] == "unreachable"
+
+    app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio
