@@ -1,0 +1,99 @@
+"""Centralized application configuration using Pydantic Settings."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.constants import META_GRAPH_BASE_URL, OPENROUTER_DEFAULT_BASE_URL
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Server Configuration
+    ENVIRONMENT: Literal["development", "staging", "production", "testing"] = "development"
+    HOST: str = "127.0.0.1"
+    PORT: int = 8000
+    LOG_LEVEL: str = "INFO"
+
+    # Meta WhatsApp Business Cloud API Configuration
+    META_ACCESS_TOKEN: str = Field(default="", description="Meta System User or User Access Token")
+    META_GRAPH_API_VERSION: str = Field(
+        default="v22.0", description="Meta Graph API Version (e.g., v22.0)"
+    )
+    WHATSAPP_PHONE_NUMBER_ID: str = Field(
+        default="", description="WhatsApp Business Phone Number ID"
+    )
+    WHATSAPP_ACCOUNT_ID: str = Field(
+        default="", description="WhatsApp Business Account ID (WABA ID)"
+    )
+    WHATSAPP_VERIFY_TOKEN: str = Field(
+        default="", description="Custom webhook handshake verification token"
+    )
+    WHATSAPP_APP_SECRET: str = Field(
+        default="", description="Meta App Secret for HMAC-SHA256 signature verification"
+    )
+
+    # OpenAI API Configuration
+    OPENAI_API_KEY: str = Field(default="", description="OpenAI API Key")
+    OPENAI_DEFAULT_MODEL: str = Field(
+        default="gpt-4o-mini", description="Default OpenAI model name"
+    )
+
+    # Google Gemini API Configuration
+    GEMINI_API_KEY: str = Field(default="", description="Google Gemini API Key")
+    GEMINI_DEFAULT_MODEL: str = Field(
+        default="gemini-2.5-flash", description="Default Google Gemini model name"
+    )
+
+    # OpenRouter API Configuration
+    OPENROUTER_API_KEY: str = Field(default="", description="OpenRouter API Key")
+    OPENROUTER_BASE_URL: str = Field(
+        default=OPENROUTER_DEFAULT_BASE_URL, description="OpenRouter base API URL"
+    )
+    OPENROUTER_DEFAULT_MODEL: str = Field(
+        default="meta-llama/llama-3.3-70b-instruct",
+        description="Default OpenRouter model name",
+    )
+
+    @property
+    def is_whatsapp_configured(self) -> bool:
+        """Check if essential WhatsApp Cloud API credentials are provided."""
+        return bool(self.META_ACCESS_TOKEN and self.WHATSAPP_PHONE_NUMBER_ID)
+
+    @property
+    def is_openai_configured(self) -> bool:
+        """Check if OpenAI API key is provided."""
+        return bool(self.OPENAI_API_KEY)
+
+    @property
+    def is_gemini_configured(self) -> bool:
+        """Check if Google Gemini API key is provided."""
+        return bool(self.GEMINI_API_KEY)
+
+    @property
+    def is_openrouter_configured(self) -> bool:
+        """Check if OpenRouter API key is provided."""
+        return bool(self.OPENROUTER_API_KEY)
+
+    @property
+    def whatsapp_messages_endpoint(self) -> str:
+        """Construct the dynamic WhatsApp Graph API messages endpoint."""
+        version = self.META_GRAPH_API_VERSION.strip("/")
+        phone_id = self.WHATSAPP_PHONE_NUMBER_ID.strip()
+        return f"{META_GRAPH_BASE_URL}/{version}/{phone_id}/messages"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a cached singleton instance of application Settings."""
+    return Settings()
