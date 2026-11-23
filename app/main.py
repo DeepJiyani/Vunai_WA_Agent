@@ -99,7 +99,7 @@ def create_app() -> FastAPI:
             timestamp=get_utc_now(),
         )
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=response_model.model_dump(mode="json"),
         )
 
