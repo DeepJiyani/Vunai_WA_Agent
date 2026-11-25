@@ -6,6 +6,7 @@ from app.core.config import Settings
 def test_settings_default_values() -> None:
     """Verify default values and types in Settings."""
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
         META_ACCESS_TOKEN="",
         WHATSAPP_PHONE_NUMBER_ID="",
         OPENAI_API_KEY="",

@@ -48,7 +48,10 @@ This document details configuration, authentication, and technical specification
 | Environment Variable | Description | Default |
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Google Gemini API key (`AIzaSy...`). | (Required) |
-| `GEMINI_DEFAULT_MODEL` | Default Gemini model identifier. | `gemini-2.5-flash` |
+| `GEMINI_DEFAULT_MODEL` | Default Gemini model identifier. | `gemini-2.5-flash` (Code default; set `gemini-3.8-flash` in `.env` for new API projects) |
+
+> [!NOTE]
+> Google AI Studio has retired `gemini-2.5-flash` for new projects. Configure `GEMINI_DEFAULT_MODEL=gemini-3.8-flash` in `.env` for live generation.
 
 ---
 
@@ -80,12 +83,27 @@ This document details configuration, authentication, and technical specification
 | `NVIDIA_NIM_BASE_URL` | Hosted API catalog endpoint. | `https://integrate.api.nvidia.com/v1` |
 | `NVIDIA_NIM_DEFAULT_MODEL` | Default model identifier. | `meta/llama-3.3-70b-instruct` |
 
-### Supported Models (NVIDIA Hosted Catalog Examples)
+### Supported Models & Availability Notes
+Model availability in NVIDIA NIM depends on your NVIDIA NGC account tier and active catalog endpoints. Examples include:
+- `mistralai/mistral-large-4-1t-a52b`
+- `google/gemma-3-12b-it` / `google/gemma-3-4b-it`
+- `nvidia/nemotron-3.5-lightning-30b-a3b`
 - `meta/llama-3.3-70b-instruct`
-- `meta/llama-3.1-70b-instruct`
-- `mistralai/mistral-large-2-instruct`
-- `nvidia/llama-3.1-nemotron-70b-instruct`
-- `deepseek-ai/deepseek-r1`
+
+> [!NOTE]
+> Specialized guardrail/embedding models (such as `nvidia/llama-3.1-nemoguard-8b-topic-control`) are not general-purpose chat completion models.
+
+---
+
+## 6. Current Live-Testing Status
+
+| Provider | Authentication | Generation | Notes |
+| :--- | :--- | :--- | :--- |
+| **OpenAI** | Verified | Verified | Tested with `gpt-4o-mini` (HTTP 200). |
+| **Google Gemini** | Verified | Verified (via override) | `gemini-2.5-flash` deprecated for new users; `gemini-3.8-flash` verified (HTTP 200). |
+| **NVIDIA NIM** | Verified | Unverified | API key & `/models` catalog verified; general-purpose chat generation unverified pending compatible chat model access on account. |
+| **OpenRouter** | Pending | Pending | Not yet configured in `.env`. |
+| **WhatsApp Cloud API** | Pending | Pending | Not yet configured in `.env`. |
 
 ---
 
