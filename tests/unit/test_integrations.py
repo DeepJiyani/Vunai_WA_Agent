@@ -12,6 +12,7 @@ from app.core.exceptions import (
     RateLimitExceededError,
 )
 from app.integrations.gemini_client import GeminiClient
+from app.integrations.nvidia_nim_client import NvidiaNimClient
 from app.integrations.openai_client import OpenAIClient
 from app.integrations.openrouter_client import OpenRouterClient
 from app.integrations.whatsapp_client import WhatsAppClient
@@ -308,3 +309,67 @@ async def test_whatsapp_check_connection(mock_settings: Settings) -> None:
     )
     client = WhatsAppClient(mock_settings, client=httpx.AsyncClient(transport=mock_transport))
     assert await client.check_connection() is True
+
+
+# ==============================================================================
+# NVIDIA NIM Client Tests
+# ==============================================================================
+@pytest.mark.asyncio
+async def test_nvidia_nim_generate_text_success(mock_settings: Settings) -> None:
+    """Verify NVIDIA NIM text generation with mocked OpenAI-compatible response."""
+    mock_client = MagicMock()
+    mock_choice = MagicMock()
+    mock_choice.message.content = "NVIDIA NIM response test output"
+    mock_choice.finish_reason = "stop"
+
+    mock_usage = MagicMock()
+    mock_usage.prompt_tokens = 15
+    mock_usage.completion_tokens = 25
+    mock_usage.total_tokens = 40
+
+    mock_response = MagicMock()
+    mock_response.id = "chatcmpl-nim-123"
+    mock_response.choices = [mock_choice]
+    mock_response.usage = mock_usage
+
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
+
+    client = NvidiaNimClient(mock_settings, client=mock_client)
+    result = await client.generate_text(
+        "Test prompt for NIM",
+        model="meta/llama-3.3-70b-instruct",
+        temperature=0.6,
+    )
+
+    assert result.text == "NVIDIA NIM response test output"
+    assert result.provider == "nvidia_nim"
+    assert result.model == "meta/llama-3.3-70b-instruct"
+    assert result.usage == {"prompt_tokens": 15, "completion_tokens": 25, "total_tokens": 40}
+    mock_client.chat.completions.create.assert_awaited_once_with(
+        model="meta/llama-3.3-70b-instruct",
+        messages=[{"role": "user", "content": "Test prompt for NIM"}],
+        temperature=0.6,
+    )
+
+
+@pytest.mark.asyncio
+async def test_nvidia_nim_unconfigured_raises_error(
+    unconfigured_settings: Settings,
+) -> None:
+    """Verify NVIDIA NIM client raises error when unconfigured."""
+    client = NvidiaNimClient(unconfigured_settings)
+    with pytest.raises(ProviderNotConfiguredError):
+        await client.generate_text("Hello")
+
+
+@pytest.mark.asyncio
+async def test_nvidia_nim_check_connection(mock_settings: Settings) -> None:
+    """Verify NVIDIA NIM connection probe reports True on success, False on error."""
+    mock_client = MagicMock()
+    mock_client.models.list = AsyncMock(return_value=MagicMock())
+
+    client = NvidiaNimClient(mock_settings, client=mock_client)
+    assert await client.check_connection() is True
+
+    mock_client.models.list.side_effect = Exception("Auth failed")
+    assert await client.check_connection() is False

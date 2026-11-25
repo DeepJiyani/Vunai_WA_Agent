@@ -104,6 +104,31 @@ async def test_generate_text_openrouter_endpoint(async_client: AsyncClient) -> N
 
 
 @pytest.mark.asyncio
+async def test_generate_text_nvidia_nim_endpoint(async_client: AsyncClient) -> None:
+    """Verify POST /api/v1/ai/nvidia_nim/generate endpoint."""
+    mock_ai_service = MagicMock()
+    mock_ai_service.generate_text = AsyncMock(
+        return_value=AIGenerationResult(
+            text="Mocked NVIDIA NIM generated text.",
+            provider="nvidia_nim",
+            model="meta/llama-3.3-70b-instruct",
+        )
+    )
+
+    app.dependency_overrides[get_ai_service] = lambda: mock_ai_service
+
+    payload = {"prompt": "Explain neural graphics."}
+    response = await async_client.post("/api/v1/ai/nvidia_nim/generate", json=payload)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["success"] is True
+    assert data["data"]["text"] == "Mocked NVIDIA NIM generated text."
+    assert data["data"]["provider"] == "nvidia_nim"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
 async def test_generate_text_unknown_provider_returns_400(async_client: AsyncClient) -> None:
     """Verify unknown provider returns 400 Bad Request."""
     payload = {"prompt": "Hello"}

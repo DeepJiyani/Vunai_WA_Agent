@@ -10,6 +10,7 @@ SENSITIVE_PATTERNS: Final[list[re.Pattern[str]]] = [
     re.compile(r"(Bearer\s+)[A-Za-z0-9_\-\.]{10,}", re.IGNORECASE),
     re.compile(r"(sk-[A-Za-z0-9_\-]{20,})", re.IGNORECASE),
     re.compile(r"(AIzaSy[A-Za-z0-9_\-]{30,})", re.IGNORECASE),
+    re.compile(r"(nvapi-[A-Za-z0-9_\-]{20,})", re.IGNORECASE),
     re.compile(
         r'(["\']?(?:api[_-]?key|access[_-]?token|app[_-]?secret)["\']?\s*[:=]\s*["\'])([^"\']+)(["\'])',
         re.IGNORECASE,
@@ -40,8 +41,10 @@ class RedactingFilter(logging.Filter):
         sanitized = SENSITIVE_PATTERNS[1].sub(r"[REDACTED_KEY]", sanitized)
         # Redact Google API keys
         sanitized = SENSITIVE_PATTERNS[2].sub(r"[REDACTED_KEY]", sanitized)
+        # Redact NVIDIA NIM API keys
+        sanitized = SENSITIVE_PATTERNS[3].sub(r"[REDACTED_KEY]", sanitized)
         # Redact key-value pairs
-        sanitized = SENSITIVE_PATTERNS[3].sub(r"\1[REDACTED]\3", sanitized)
+        sanitized = SENSITIVE_PATTERNS[4].sub(r"\1[REDACTED]\3", sanitized)
         return sanitized
 
     @classmethod

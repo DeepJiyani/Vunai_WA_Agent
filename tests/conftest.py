@@ -30,6 +30,8 @@ def mock_settings() -> Settings:
         GEMINI_DEFAULT_MODEL="gemini-2.5-flash",
         OPENROUTER_API_KEY="test_openrouter_key",
         OPENROUTER_DEFAULT_MODEL="meta-llama/llama-3.3-70b-instruct",
+        NVIDIA_API_KEY="test_nvidia_key",
+        NVIDIA_NIM_DEFAULT_MODEL="meta/llama-3.3-70b-instruct",
     )
 
 
@@ -43,6 +45,7 @@ def unconfigured_settings() -> Settings:
         OPENAI_API_KEY="",
         GEMINI_API_KEY="",
         OPENROUTER_API_KEY="",
+        NVIDIA_API_KEY="",
     )
 
 

@@ -66,7 +66,8 @@ class ProviderNotFoundError(AppException):
     def __init__(self, provider: str) -> None:
         super().__init__(
             message=(
-                f"Unknown provider '{provider}'. Available providers: openai, gemini, openrouter."
+                f"Unknown provider '{provider}'. "
+                "Available providers: openai, gemini, openrouter, nvidia_nim."
             ),
             status_code=400,
             error_code="PROVIDER_NOT_FOUND",
@@ -142,6 +143,19 @@ class OpenRouterIntegrationError(IntegrationError):
             message=message,
             status_code=status_code,
             error_code="OPENROUTER_API_ERROR",
+            details=details,
+        )
+
+
+class NvidiaNimIntegrationError(IntegrationError):
+    """Raised on NVIDIA NIM API communication failure."""
+
+    def __init__(self, message: str, status_code: int = 502, details: Any = None) -> None:
+        super().__init__(
+            provider="NvidiaNim",
+            message=message,
+            status_code=status_code,
+            error_code="NVIDIA_NIM_API_ERROR",
             details=details,
         )
 

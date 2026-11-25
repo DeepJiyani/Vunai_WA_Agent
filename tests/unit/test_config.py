@@ -11,15 +11,18 @@ def test_settings_default_values() -> None:
         OPENAI_API_KEY="",
         GEMINI_API_KEY="",
         OPENROUTER_API_KEY="",
+        NVIDIA_API_KEY="",
     )
     assert settings.META_GRAPH_API_VERSION == "v22.0"
     assert settings.OPENAI_DEFAULT_MODEL == "gpt-4o-mini"
     assert settings.GEMINI_DEFAULT_MODEL == "gemini-2.5-flash"
     assert settings.OPENROUTER_DEFAULT_MODEL == "meta-llama/llama-3.3-70b-instruct"
+    assert settings.NVIDIA_NIM_DEFAULT_MODEL == "meta/llama-3.3-70b-instruct"
     assert not settings.is_whatsapp_configured
     assert not settings.is_openai_configured
     assert not settings.is_gemini_configured
     assert not settings.is_openrouter_configured
+    assert not settings.is_nvidia_nim_configured
 
 
 def test_configurable_meta_graph_api_version() -> None:
@@ -39,10 +42,12 @@ def test_configurable_ai_models() -> None:
         OPENAI_DEFAULT_MODEL="gpt-4o",
         GEMINI_DEFAULT_MODEL="gemini-1.5-pro",
         OPENROUTER_DEFAULT_MODEL="anthropic/claude-3.5-sonnet",
+        NVIDIA_NIM_DEFAULT_MODEL="nvidia/llama-3.1-nemotron-70b-instruct",
     )
     assert settings.OPENAI_DEFAULT_MODEL == "gpt-4o"
     assert settings.GEMINI_DEFAULT_MODEL == "gemini-1.5-pro"
     assert settings.OPENROUTER_DEFAULT_MODEL == "anthropic/claude-3.5-sonnet"
+    assert settings.NVIDIA_NIM_DEFAULT_MODEL == "nvidia/llama-3.1-nemotron-70b-instruct"
 
 
 def test_provider_configured_detection() -> None:
@@ -53,8 +58,10 @@ def test_provider_configured_detection() -> None:
         OPENAI_API_KEY="mock_openai_key",
         GEMINI_API_KEY="mock_gemini_key",
         OPENROUTER_API_KEY="mock_openrouter_key",
+        NVIDIA_API_KEY="mock_nvidia_key",
     )
     assert settings.is_whatsapp_configured is True
     assert settings.is_openai_configured is True
     assert settings.is_gemini_configured is True
     assert settings.is_openrouter_configured is True
+    assert settings.is_nvidia_nim_configured is True

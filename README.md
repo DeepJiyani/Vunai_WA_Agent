@@ -6,6 +6,7 @@ A production-ready, modular backend built with FastAPI, Pydantic v2, and Python 
 2. **OpenAI API (ChatGPT)**
 3. **Google Gemini API**
 4. **OpenRouter API**
+5. **NVIDIA NIM API**
 
 ---
 
@@ -35,7 +36,7 @@ Copy `.env.example` to `.env`:
 ```powershell
 cp .env.example .env
 ```
-Update `.env` with your API credentials (Meta, OpenAI, Gemini, OpenRouter).
+Update `.env` with your API credentials (Meta, OpenAI, Gemini, OpenRouter, NVIDIA NIM).
 
 ### 3. Install Dependencies
 Using `uv`:

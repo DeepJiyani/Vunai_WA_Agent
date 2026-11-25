@@ -19,6 +19,8 @@ async def test_ai_service_provider_resolution(mock_settings: Settings) -> None:
     assert service.get_provider_client("openai") is not None
     assert service.get_provider_client("gemini") is not None
     assert service.get_provider_client("openrouter") is not None
+    assert service.get_provider_client("nvidia_nim") is not None
+    assert service.get_provider_client("nvidia") is not None
 
     with pytest.raises(ProviderNotFoundError):
         service.get_provider_client("unknown_provider")
@@ -73,15 +75,24 @@ async def test_ai_service_check_all_connections(mock_settings: Settings) -> None
     mock_openrouter = MagicMock()
     mock_openrouter.check_connection = AsyncMock(return_value=False)
 
+    mock_nvidia = MagicMock()
+    mock_nvidia.check_connection = AsyncMock(return_value=True)
+
     service = AIService(
         mock_settings,
         openai_client=mock_openai,
         gemini_client=mock_gemini,
         openrouter_client=mock_openrouter,
+        nvidia_nim_client=mock_nvidia,
     )
 
     results = await service.check_all_connections()
-    assert results == {"openai": True, "gemini": True, "openrouter": False}
+    assert results == {
+        "openai": True,
+        "gemini": True,
+        "openrouter": False,
+        "nvidia_nim": True,
+    }
 
 
 @pytest.mark.asyncio

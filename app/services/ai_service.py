@@ -8,6 +8,7 @@ from app.core.exceptions import ProviderNotFoundError
 from app.core.logging import get_logger
 from app.integrations.base import AIGenerationResult, BaseAIClient
 from app.integrations.gemini_client import GeminiClient
+from app.integrations.nvidia_nim_client import NvidiaNimClient
 from app.integrations.openai_client import OpenAIClient
 from app.integrations.openrouter_client import OpenRouterClient
 
@@ -23,17 +24,19 @@ class AIService:
         openai_client: BaseAIClient | None = None,
         gemini_client: BaseAIClient | None = None,
         openrouter_client: BaseAIClient | None = None,
+        nvidia_nim_client: BaseAIClient | None = None,
     ) -> None:
         self.settings = settings
         self._openai_client = openai_client or OpenAIClient(settings)
         self._gemini_client = gemini_client or GeminiClient(settings)
         self._openrouter_client = openrouter_client or OpenRouterClient(settings)
+        self._nvidia_nim_client = nvidia_nim_client or NvidiaNimClient(settings)
 
     def get_provider_client(self, provider: str) -> BaseAIClient:
         """Resolve the client instance corresponding to the given provider name.
 
         Args:
-            provider: Identifier of the provider (openai, gemini, openrouter).
+            provider: Identifier of the provider (openai, gemini, openrouter, nvidia_nim).
 
         Returns:
             BaseAIClient: The initialized provider client.
@@ -48,6 +51,8 @@ class AIService:
             return self._gemini_client
         if normalized == "openrouter":
             return self._openrouter_client
+        if normalized in ("nvidia_nim", "nvidia"):
+            return self._nvidia_nim_client
 
         logger.warning("Requested invalid provider identifier: %s", provider)
         raise ProviderNotFoundError(provider)
@@ -72,6 +77,7 @@ class AIService:
             self._openai_client.check_connection(),
             self._gemini_client.check_connection(),
             self._openrouter_client.check_connection(),
+            self._nvidia_nim_client.check_connection(),
             return_exceptions=True,
         )
 
@@ -82,4 +88,5 @@ class AIService:
             "openai": _is_ok(results[0]),
             "gemini": _is_ok(results[1]),
             "openrouter": _is_ok(results[2]),
+            "nvidia_nim": _is_ok(results[3]),
         }

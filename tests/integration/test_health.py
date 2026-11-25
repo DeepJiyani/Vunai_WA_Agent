@@ -30,12 +30,15 @@ async def test_health_endpoint_default(async_client: AsyncClient) -> None:
     assert "openai" in providers
     assert "gemini" in providers
     assert "openrouter" in providers
+    assert "nvidia_nim" in providers
 
     # In default check, configured is True and connected is None (probe not requested)
     assert providers["whatsapp"]["configured"] is True
     assert providers["whatsapp"]["connected"] is None
     assert providers["openai"]["configured"] is True
     assert providers["openai"]["connected"] is None
+    assert providers["nvidia_nim"]["configured"] is True
+    assert providers["nvidia_nim"]["connected"] is None
 
 
 @pytest.mark.asyncio
@@ -45,7 +48,12 @@ async def test_health_endpoint_with_connectivity_check(
     """Verify health endpoint populates connected status when query param is True."""
     mock_ai = MagicMock()
     mock_ai.check_all_connections = AsyncMock(
-        return_value={"openai": True, "gemini": True, "openrouter": False}
+        return_value={
+            "openai": True,
+            "gemini": True,
+            "openrouter": False,
+            "nvidia_nim": True,
+        }
     )
 
     mock_wa = MagicMock()
@@ -72,6 +80,8 @@ async def test_health_endpoint_with_connectivity_check(
         assert providers["gemini"]["status"] == "connected"
         assert providers["openrouter"]["connected"] is False
         assert providers["openrouter"]["status"] == "unreachable"
+        assert providers["nvidia_nim"]["connected"] is True
+        assert providers["nvidia_nim"]["status"] == "connected"
 
     app.dependency_overrides.clear()
 
@@ -96,6 +106,7 @@ async def test_health_endpoint_unconfigured_providers(
         assert providers["openai"]["configured"] is False
         assert providers["gemini"]["configured"] is False
         assert providers["openrouter"]["configured"] is False
+        assert providers["nvidia_nim"]["configured"] is False
 
     app.dependency_overrides.clear()
 

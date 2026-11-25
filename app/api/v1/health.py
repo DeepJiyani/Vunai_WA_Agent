@@ -118,6 +118,25 @@ async def get_health_status(
         ),
     )
 
+    # NVIDIA NIM API status
+    nvidia_configured = settings.is_nvidia_nim_configured
+    nvidia_conn = ai_connected_map.get("nvidia_nim") if check_connectivity else None
+    nvidia_status = "not_configured"
+    if nvidia_configured:
+        nvidia_status = (
+            "ready" if nvidia_conn is None else ("connected" if nvidia_conn else "unreachable")
+        )
+    providers["nvidia_nim"] = ProviderHealth(
+        configured=nvidia_configured,
+        connected=nvidia_conn,
+        status=nvidia_status,
+        details=(
+            f"Configured model: {settings.NVIDIA_NIM_DEFAULT_MODEL}"
+            if nvidia_configured
+            else "Missing NVIDIA_API_KEY"
+        ),
+    )
+
     health_data = HealthData(
         status="healthy",
         environment=settings.ENVIRONMENT,

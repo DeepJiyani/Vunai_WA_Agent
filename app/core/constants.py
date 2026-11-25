@@ -10,6 +10,7 @@ APP_VERSION: Final[str] = "0.1.0"
 # External API Base URLs
 META_GRAPH_BASE_URL: Final[str] = "https://graph.facebook.com"
 OPENROUTER_DEFAULT_BASE_URL: Final[str] = "https://openrouter.ai/api/v1"
+NVIDIA_NIM_DEFAULT_BASE_URL: Final[str] = "https://integrate.api.nvidia.com/v1"
 
 # Request Timeouts (in seconds)
 DEFAULT_HTTP_TIMEOUT: Final[float] = 30.0

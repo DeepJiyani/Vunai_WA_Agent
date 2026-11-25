@@ -6,7 +6,11 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.core.constants import META_GRAPH_BASE_URL, OPENROUTER_DEFAULT_BASE_URL
+from app.core.constants import (
+    META_GRAPH_BASE_URL,
+    NVIDIA_NIM_DEFAULT_BASE_URL,
+    OPENROUTER_DEFAULT_BASE_URL,
+)
 
 
 class Settings(BaseSettings):
@@ -65,6 +69,16 @@ class Settings(BaseSettings):
         description="Default OpenRouter model name",
     )
 
+    # NVIDIA NIM API Configuration
+    NVIDIA_API_KEY: str = Field(default="", description="NVIDIA NIM API Key")
+    NVIDIA_NIM_BASE_URL: str = Field(
+        default=NVIDIA_NIM_DEFAULT_BASE_URL, description="NVIDIA NIM base API URL"
+    )
+    NVIDIA_NIM_DEFAULT_MODEL: str = Field(
+        default="meta/llama-3.3-70b-instruct",
+        description="Default NVIDIA NIM model name",
+    )
+
     @property
     def is_whatsapp_configured(self) -> bool:
         """Check if essential WhatsApp Cloud API credentials are provided."""
@@ -84,6 +98,11 @@ class Settings(BaseSettings):
     def is_openrouter_configured(self) -> bool:
         """Check if OpenRouter API key is provided."""
         return bool(self.OPENROUTER_API_KEY)
+
+    @property
+    def is_nvidia_nim_configured(self) -> bool:
+        """Check if NVIDIA NIM API key is provided."""
+        return bool(self.NVIDIA_API_KEY)
 
     @property
     def whatsapp_messages_endpoint(self) -> str:
