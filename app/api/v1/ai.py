@@ -1,4 +1,4 @@
-"""AI generation testing endpoints for OpenAI, Gemini, and OpenRouter."""
+"""AI generation testing endpoints for OpenAI, Gemini, OpenRouter, NVIDIA NIM, and Claude."""
 
 from fastapi import APIRouter, Body, Depends, Path
 
@@ -15,14 +15,18 @@ router = APIRouter(prefix="/ai", tags=["AI Integrations"])
     response_model=StandardResponse[AIGenerateResponse],
     summary="Generate Text via AI Provider",
     description=(
-        "Executes text generation using the specified provider ('openai', 'gemini', 'openrouter'). "
+        "Executes text generation using the specified provider "
+        "('openai', 'gemini', 'openrouter', 'nvidia_nim', 'claude'). "
         "Strictly delegates to the chosen provider without automatic fallback."
     ),
 )
 async def generate_text_endpoint(
     provider: str = Path(
         ...,
-        description="Target AI provider identifier ('openai', 'gemini', or 'openrouter')",
+        description=(
+            "Target AI provider identifier "
+            "('openai', 'gemini', 'openrouter', 'nvidia_nim', or 'claude')"
+        ),
         examples=["openai"],
     ),
     request: AIGenerateRequest = Body(

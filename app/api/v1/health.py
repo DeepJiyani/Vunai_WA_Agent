@@ -12,6 +12,28 @@ from app.services.whatsapp_service import WhatsAppService
 router = APIRouter(prefix="/health", tags=["Health"])
 
 
+def _build_provider_health(
+    configured: bool,
+    connected: bool | None,
+    configured_details: str,
+    missing_details: str,
+) -> ProviderHealth:
+    """Build standardized ProviderHealth status distinguishing configured vs connected."""
+    status = "not_configured"
+    if configured:
+        if connected is None:
+            status = "ready"
+        else:
+            status = "connected" if connected else "unreachable"
+
+    return ProviderHealth(
+        configured=configured,
+        connected=connected,
+        status=status,
+        details=configured_details if configured else missing_details,
+    )
+
+
 @router.get(
     "",
     response_model=StandardResponse[HealthData],
@@ -38,104 +60,46 @@ async def get_health_status(
         wa_connected = await whatsapp_service.check_connection()
         ai_connected_map = await ai_service.check_all_connections()
 
-    providers: dict[str, ProviderHealth] = {}
+    providers: dict[str, ProviderHealth] = {
+        "whatsapp": _build_provider_health(
+            configured=settings.is_whatsapp_configured,
+            connected=wa_connected,
+            configured_details="Credentials present",
+            missing_details="Missing META_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID",
+        ),
+    }
 
-    # WhatsApp Cloud API status
-    wa_configured = settings.is_whatsapp_configured
-    wa_status = "not_configured"
-    if wa_configured:
-        if wa_connected is None:
-            wa_status = "ready"
-        else:
-            wa_status = "connected" if wa_connected else "unreachable"
-    providers["whatsapp"] = ProviderHealth(
-        configured=wa_configured,
-        connected=wa_connected,
-        status=wa_status,
-        details=(
-            "Credentials present"
-            if wa_configured
-            else "Missing META_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID"
+    ai_provider_specs = (
+        ("openai", settings.is_openai_configured, settings.OPENAI_DEFAULT_MODEL, "OPENAI_API_KEY"),
+        ("gemini", settings.is_gemini_configured, settings.GEMINI_DEFAULT_MODEL, "GEMINI_API_KEY"),
+        (
+            "openrouter",
+            settings.is_openrouter_configured,
+            settings.OPENROUTER_DEFAULT_MODEL,
+            "OPENROUTER_API_KEY",
+        ),
+        (
+            "nvidia_nim",
+            settings.is_nvidia_nim_configured,
+            settings.NVIDIA_NIM_DEFAULT_MODEL,
+            "NVIDIA_API_KEY",
+        ),
+        (
+            "claude",
+            settings.is_anthropic_configured,
+            settings.ANTHROPIC_DEFAULT_MODEL,
+            "ANTHROPIC_API_KEY",
         ),
     )
 
-    # OpenAI API status
-    openai_configured = settings.is_openai_configured
-    openai_conn = ai_connected_map.get("openai") if check_connectivity else None
-    openai_status = "not_configured"
-    if openai_configured:
-        openai_status = (
-            "ready" if openai_conn is None else ("connected" if openai_conn else "unreachable")
+    for name, is_configured, default_model, key_env_var in ai_provider_specs:
+        conn = ai_connected_map.get(name) if check_connectivity else None
+        providers[name] = _build_provider_health(
+            configured=is_configured,
+            connected=conn,
+            configured_details=f"Configured model: {default_model}",
+            missing_details=f"Missing {key_env_var}",
         )
-    providers["openai"] = ProviderHealth(
-        configured=openai_configured,
-        connected=openai_conn,
-        status=openai_status,
-        details=(
-            f"Configured model: {settings.OPENAI_DEFAULT_MODEL}"
-            if openai_configured
-            else "Missing OPENAI_API_KEY"
-        ),
-    )
-
-    # Google Gemini API status
-    gemini_configured = settings.is_gemini_configured
-    gemini_conn = ai_connected_map.get("gemini") if check_connectivity else None
-    gemini_status = "not_configured"
-    if gemini_configured:
-        gemini_status = (
-            "ready" if gemini_conn is None else ("connected" if gemini_conn else "unreachable")
-        )
-    providers["gemini"] = ProviderHealth(
-        configured=gemini_configured,
-        connected=gemini_conn,
-        status=gemini_status,
-        details=(
-            f"Configured model: {settings.GEMINI_DEFAULT_MODEL}"
-            if gemini_configured
-            else "Missing GEMINI_API_KEY"
-        ),
-    )
-
-    # OpenRouter API status
-    openrouter_configured = settings.is_openrouter_configured
-    openrouter_conn = ai_connected_map.get("openrouter") if check_connectivity else None
-    openrouter_status = "not_configured"
-    if openrouter_configured:
-        openrouter_status = (
-            "ready"
-            if openrouter_conn is None
-            else ("connected" if openrouter_conn else "unreachable")
-        )
-    providers["openrouter"] = ProviderHealth(
-        configured=openrouter_configured,
-        connected=openrouter_conn,
-        status=openrouter_status,
-        details=(
-            f"Configured model: {settings.OPENROUTER_DEFAULT_MODEL}"
-            if openrouter_configured
-            else "Missing OPENROUTER_API_KEY"
-        ),
-    )
-
-    # NVIDIA NIM API status
-    nvidia_configured = settings.is_nvidia_nim_configured
-    nvidia_conn = ai_connected_map.get("nvidia_nim") if check_connectivity else None
-    nvidia_status = "not_configured"
-    if nvidia_configured:
-        nvidia_status = (
-            "ready" if nvidia_conn is None else ("connected" if nvidia_conn else "unreachable")
-        )
-    providers["nvidia_nim"] = ProviderHealth(
-        configured=nvidia_configured,
-        connected=nvidia_conn,
-        status=nvidia_status,
-        details=(
-            f"Configured model: {settings.NVIDIA_NIM_DEFAULT_MODEL}"
-            if nvidia_configured
-            else "Missing NVIDIA_API_KEY"
-        ),
-    )
 
     health_data = HealthData(
         status="healthy",

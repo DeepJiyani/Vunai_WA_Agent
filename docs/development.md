@@ -93,7 +93,7 @@ Before deploying to a production environment, verify the following prerequisites
 - `HOST=0.0.0.0` and `PORT=8000` (or reverse-proxy port)
 - `LOG_LEVEL=INFO`
 - `META_ACCESS_TOKEN`, `META_GRAPH_API_VERSION`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCOUNT_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`
-- Active AI provider keys and verified model IDs (`OPENAI_API_KEY` / `OPENAI_DEFAULT_MODEL`, `GEMINI_API_KEY` / `GEMINI_DEFAULT_MODEL`, `OPENROUTER_API_KEY` / `OPENROUTER_DEFAULT_MODEL`, `NVIDIA_API_KEY` / `NVIDIA_NIM_DEFAULT_MODEL`)
+- Active AI provider keys and verified model IDs (`OPENAI_API_KEY` / `OPENAI_DEFAULT_MODEL`, `GEMINI_API_KEY` / `GEMINI_DEFAULT_MODEL`, `OPENROUTER_API_KEY` / `OPENROUTER_DEFAULT_MODEL`, `NVIDIA_API_KEY` / `NVIDIA_NIM_DEFAULT_MODEL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_DEFAULT_MODEL`)
 
 ### Infrastructure & Security Checklist
 - **HTTPS / TLS Termination**: Required by Meta for all webhook endpoints. Terminate TLS at your load balancer, reverse proxy (Nginx, Caddy, Cloudflare), or cloud platform.

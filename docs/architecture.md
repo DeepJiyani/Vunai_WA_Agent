@@ -44,6 +44,7 @@ This document describes the layered architecture, module responsibilities, data 
 │   │   ├── gemini_client.py         # Google Gemini google-genai async client
 │   │   ├── openrouter_client.py     # OpenRouter async HTTPX client
 │   │   ├── nvidia_nim_client.py     # NVIDIA NIM OpenAI-compatible AsyncOpenAI client
+│   │   ├── claude_client.py         # Anthropic Claude AsyncAnthropic client
 │   │   └── whatsapp_client.py       # Meta WhatsApp Cloud API async HTTPX client
 │   ├── services/
 │   │   ├── ai_service.py            # Direct provider resolution and concurrent health probes

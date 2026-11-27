@@ -95,13 +95,32 @@ Model availability in NVIDIA NIM depends on your NVIDIA NGC account tier and act
 
 ---
 
-## 6. Current Live-Testing Status
+## 6. Anthropic Claude API
+
+- **Client Class**: `ClaudeClient` (`app/integrations/claude_client.py`)
+- **SDK**: Official `anthropic.AsyncAnthropic` (`client.messages.create`)
+- **Connection Check**: `client.models.list(limit=1)`
+- **Default Endpoint**: `https://api.anthropic.com`
+
+### Configuration Parameters
+| Environment Variable | Description | Default |
+| :--- | :--- | :--- |
+| `ANTHROPIC_API_KEY` | Anthropic API key (`sk-ant-...`). | (Required) |
+| `ANTHROPIC_DEFAULT_MODEL` | Default Claude model identifier. | `claude-sonnet-5-5` |
+
+> [!NOTE]
+> Anthropic Python SDK v2+ removed legacy sampling parameters such as `temperature` on modern API versions (`2026-10-21+`). `ClaudeClient` accepts the unified `BaseAIClient.generate_text(..., temperature=...)` signature for interface compatibility and safely ignores `temperature` when calling Anthropic's Messages API.
+
+---
+
+## 7. Current Live-Testing Status
 
 | Provider | Authentication | Generation | Notes |
 | :--- | :--- | :--- | :--- |
 | **OpenAI** | Verified | Verified | Tested with `gpt-4o-mini` (HTTP 200). |
 | **Google Gemini** | Verified | Verified (via override) | `gemini-2.5-flash` deprecated for new users; `gemini-3.8-flash` verified (HTTP 200). |
 | **NVIDIA NIM** | Verified | Unverified | API key & `/models` catalog verified; general-purpose chat generation unverified pending compatible chat model access on account. |
+| **Anthropic Claude** | Pending | Pending | Integration implemented & unit tested with mocks; live testing pending API key configuration. |
 | **OpenRouter** | Pending | Pending | Not yet configured in `.env`. |
 | **WhatsApp Cloud API** | Pending | Pending | Not yet configured in `.env`. |
 
@@ -109,7 +128,7 @@ Model availability in NVIDIA NIM depends on your NVIDIA NGC account tier and act
 
 ## Common Contract (`BaseAIClient`)
 
-All AI clients (`OpenAIClient`, `GeminiClient`, `OpenRouterClient`, `NvidiaNimClient`) implement the unified contract in `app/integrations/base.py`:
+All AI clients (`OpenAIClient`, `GeminiClient`, `OpenRouterClient`, `NvidiaNimClient`, `ClaudeClient`) implement the unified contract in `app/integrations/base.py`:
 
 ```python
 async def generate_text(

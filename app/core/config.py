@@ -79,6 +79,13 @@ class Settings(BaseSettings):
         description="Default NVIDIA NIM model name",
     )
 
+    # Anthropic Claude API Configuration
+    ANTHROPIC_API_KEY: str = Field(default="", description="Anthropic Claude API Key")
+    ANTHROPIC_DEFAULT_MODEL: str = Field(
+        default="claude-sonnet-5-5",
+        description="Default Anthropic Claude model name",
+    )
+
     @property
     def is_whatsapp_configured(self) -> bool:
         """Check if essential WhatsApp Cloud API credentials are provided."""
@@ -103,6 +110,11 @@ class Settings(BaseSettings):
     def is_nvidia_nim_configured(self) -> bool:
         """Check if NVIDIA NIM API key is provided."""
         return bool(self.NVIDIA_API_KEY)
+
+    @property
+    def is_anthropic_configured(self) -> bool:
+        """Check if Anthropic API key is provided."""
+        return bool(self.ANTHROPIC_API_KEY)
 
     @property
     def whatsapp_messages_endpoint(self) -> str:

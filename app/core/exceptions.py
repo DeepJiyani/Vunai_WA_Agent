@@ -67,7 +67,7 @@ class ProviderNotFoundError(AppException):
         super().__init__(
             message=(
                 f"Unknown provider '{provider}'. "
-                "Available providers: openai, gemini, openrouter, nvidia_nim."
+                "Available providers: openai, gemini, openrouter, nvidia_nim, claude."
             ),
             status_code=400,
             error_code="PROVIDER_NOT_FOUND",
@@ -156,6 +156,19 @@ class NvidiaNimIntegrationError(IntegrationError):
             message=message,
             status_code=status_code,
             error_code="NVIDIA_NIM_API_ERROR",
+            details=details,
+        )
+
+
+class ClaudeIntegrationError(IntegrationError):
+    """Raised on Anthropic Claude API communication failure."""
+
+    def __init__(self, message: str, status_code: int = 502, details: Any = None) -> None:
+        super().__init__(
+            provider="Claude",
+            message=message,
+            status_code=status_code,
+            error_code="CLAUDE_API_ERROR",
             details=details,
         )
 

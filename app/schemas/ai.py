@@ -32,7 +32,9 @@ class AIGenerateResponse(BaseModel):
     """Standardized response payload from AI text generation."""
 
     text: str = Field(description="The primary generated text content.")
-    provider: str = Field(description="The AI provider identifier (openai, gemini, openrouter).")
+    provider: str = Field(
+        description=("The AI provider identifier (openai, gemini, openrouter, nvidia_nim, claude).")
+    )
     model: str = Field(description="The exact model identifier used for generation.")
     usage: dict[str, int] | None = Field(
         default=None,

@@ -7,6 +7,7 @@ A production-ready, modular backend built with **FastAPI**, **Pydantic v2**, and
 3. **Google Gemini API**
 4. **OpenRouter API**
 5. **NVIDIA NIM API**
+6. **Anthropic Claude API**
 
 ---
 
@@ -29,7 +30,7 @@ Copy `.env.example` to `.env`:
 ```powershell
 cp .env.example .env
 ```
-Update `.env` with your API credentials (`Meta`, `OpenAI`, `Gemini`, `OpenRouter`, `NVIDIA NIM`).
+Update `.env` with your API credentials (`Meta`, `OpenAI`, `Gemini`, `OpenRouter`, `NVIDIA NIM`, `Anthropic`).
 
 ### 3. Install Dependencies
 ```powershell
@@ -69,7 +70,8 @@ GET /api/v1/health?check_connectivity=false
       "openai": { "configured": true, "connected": null, "status": "ready", "details": "Configured model: gpt-4o-mini" },
       "gemini": { "configured": true, "connected": null, "status": "ready", "details": "Configured model: gemini-2.5-flash" },
       "openrouter": { "configured": false, "connected": null, "status": "not_configured", "details": "Missing OPENROUTER_API_KEY" },
-      "nvidia_nim": { "configured": true, "connected": null, "status": "ready", "details": "Configured model: meta/llama-3.3-70b-instruct" }
+      "nvidia_nim": { "configured": true, "connected": null, "status": "ready", "details": "Configured model: meta/llama-3.3-70b-instruct" },
+      "claude": { "configured": false, "connected": null, "status": "not_configured", "details": "Missing ANTHROPIC_API_KEY" }
     }
   },
   "error": null,
@@ -78,7 +80,7 @@ GET /api/v1/health?check_connectivity=false
 ```
 
 ### 2. AI Text Generation (`POST /api/v1/ai/{provider}/generate`)
-Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`.
+Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `claude` (alias: `anthropic`).
 
 **Request:**
 ```json

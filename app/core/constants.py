@@ -12,10 +12,11 @@ META_GRAPH_BASE_URL: Final[str] = "https://graph.facebook.com"
 OPENROUTER_DEFAULT_BASE_URL: Final[str] = "https://openrouter.ai/api/v1"
 NVIDIA_NIM_DEFAULT_BASE_URL: Final[str] = "https://integrate.api.nvidia.com/v1"
 
-# Request Timeouts (in seconds)
+# Request Timeouts & Generation Defaults
 DEFAULT_HTTP_TIMEOUT: Final[float] = 30.0
 AI_REQUEST_TIMEOUT: Final[float] = 60.0
 HEALTH_PROBE_TIMEOUT: Final[float] = 5.0
+ANTHROPIC_DEFAULT_MAX_TOKENS: Final[int] = 1024
 
 # Header Constants
 META_SIGNATURE_HEADER: Final[str] = "X-Hub-Signature-256"
