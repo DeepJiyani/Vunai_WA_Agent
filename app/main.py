@@ -1,8 +1,11 @@
 """FastAPI application entry point, lifecycle management, and exception handlers."""
 
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 
+import asyncpg
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,10 +18,13 @@ from app.core.exceptions import AppException
 from app.core.logging import get_logger, setup_logging
 from app.core.startup_checks import check_startup_config
 from app.db.migrate import assert_schema_current
-from app.db.pool import create_pool
+from app.db.pool import API_SERVER_SETTINGS, create_pool
+from app.db.repos import heartbeats
 from app.schemas.common import ErrorDetail, StandardResponse, get_utc_now
 
 logger = get_logger("app.main")
+
+API_HEARTBEAT_SECONDS = 30
 
 
 @asynccontextmanager
@@ -29,18 +35,41 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     check_startup_config(settings)
     logger.info("Starting %s v%s in [%s] mode", APP_NAME, APP_VERSION, settings.ENVIRONMENT)
 
-    pool = await create_pool(settings.DATABASE_URL, app_name="wa_agent_api")
+    pool = await create_pool(
+        settings.DATABASE_URL,
+        app_name="wa_agent_api",
+        command_timeout=5,
+        server_settings=API_SERVER_SETTINGS,
+    )
     services = build_services(settings)
+    heartbeat: asyncio.Task[None] | None = None
     try:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
+            started_at = await conn.fetchval("SELECT now()")
         app.state.pool = pool
         app.state.services = services
+        heartbeat = asyncio.create_task(_heartbeat(pool, started_at), name="api-heartbeat")
         yield
     finally:
+        if heartbeat is not None:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
         await close_services(services)
         await pool.close()
         logger.info("Shut down %s", APP_NAME)
+
+
+async def _heartbeat(pool: asyncpg.Pool, started_at: datetime) -> None:
+    """Record that the API is up, so the worker knows status webhooks could reach us."""
+    while True:
+        try:
+            async with pool.acquire() as conn:
+                await heartbeats.beat(conn, "api", started_at)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+            logger.warning("API heartbeat failed: %s", type(exc).__name__)
+        await asyncio.sleep(API_HEARTBEAT_SECONDS)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

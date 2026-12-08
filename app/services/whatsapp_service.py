@@ -1,11 +1,9 @@
 """Application service managing WhatsApp Cloud API operations and webhook routing."""
 
-from typing import Any
-
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.integrations.whatsapp_client import WhatsAppClient
-from app.schemas.whatsapp import SendMessageResponse, WhatsAppWebhookPayload
+from app.schemas.whatsapp import SendMessageResponse
 
 logger = get_logger("services.whatsapp")
 
@@ -33,10 +31,6 @@ class WhatsAppService:
     def verify_webhook(self, mode: str, token: str, challenge: str) -> str:
         """Verify Meta Webhook subscription handshake."""
         return self.client.verify_webhook_handshake(mode=mode, token=token, challenge=challenge)
-
-    def parse_webhook_event(self, raw_data: dict[str, Any]) -> WhatsAppWebhookPayload:
-        """Parse and validate incoming Meta webhook event payload."""
-        return self.client.parse_webhook_payload(raw_data)
 
     async def check_connection(self) -> bool:
         """Verify WhatsApp Cloud API credentials and reachability."""

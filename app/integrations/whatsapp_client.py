@@ -1,7 +1,5 @@
 """Meta WhatsApp Business Cloud API integration module using asynchronous HTTPX."""
 
-from typing import Any
-
 import httpx
 
 from app.core.config import Settings
@@ -13,7 +11,7 @@ from app.core.exceptions import (
     WhatsAppIntegrationError,
 )
 from app.core.logging import get_logger
-from app.schemas.whatsapp import SendMessageResponse, WhatsAppWebhookPayload
+from app.schemas.whatsapp import SendMessageResponse
 from app.utils.helpers import sanitize_phone_number
 
 logger = get_logger("integrations.whatsapp")
@@ -160,10 +158,6 @@ class WhatsAppClient:
 
         logger.warning("Meta Webhook verification handshake failed. Invalid token or mode.")
         raise AuthenticationError("Webhook verification failed. Token or mode mismatch.")
-
-    def parse_webhook_payload(self, raw_data: dict[str, Any]) -> WhatsAppWebhookPayload:
-        """Validate and parse raw Meta webhook dictionary into Pydantic models."""
-        return WhatsAppWebhookPayload.model_validate(raw_data)
 
     async def check_connection(self) -> bool:
         """Verify WhatsApp Phone Number ID and Access Token with a shallow Graph query."""

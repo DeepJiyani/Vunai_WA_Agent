@@ -250,62 +250,6 @@ async def test_whatsapp_webhook_handshake_verification(mock_settings: Settings) 
         )
 
 
-def test_whatsapp_parse_incoming_webhook_event(mock_settings: Settings) -> None:
-    """Verify parsing of valid incoming WhatsApp webhook payload."""
-    client = WhatsAppClient(mock_settings, client=httpx.AsyncClient())
-    raw_payload = {
-        "object": "whatsapp_business_account",
-        "entry": [
-            {
-                "id": "waba_1234567890",
-                "changes": [
-                    {
-                        "field": "messages",
-                        "value": {
-                            "messaging_product": "whatsapp",
-                            "metadata": {
-                                "display_phone_number": "15551234567",
-                                "phone_number_id": "1234567890",
-                            },
-                            "contacts": [
-                                {
-                                    "profile": {"name": "Test User"},
-                                    "wa_id": "15557654321",
-                                }
-                            ],
-                            "messages": [
-                                {
-                                    "from": "15557654321",
-                                    "id": "wamid.HBgLMTU1NTc2NTQzMjEVAgASGBQz",
-                                    "timestamp": "1732350000",
-                                    "type": "text",
-                                    "text": {"body": "Incoming test message from customer"},
-                                }
-                            ],
-                        },
-                    }
-                ],
-            }
-        ],
-    }
-
-    parsed = client.parse_webhook_payload(raw_payload)
-    assert parsed.object == "whatsapp_business_account"
-    assert len(parsed.entry) == 1
-    assert parsed.entry[0].id == "waba_1234567890"
-
-    change = parsed.entry[0].changes[0]
-    assert change.field == "messages"
-    assert change.value.messages is not None
-    assert len(change.value.messages) == 1
-
-    msg = change.value.messages[0]
-    assert msg.from_ == "15557654321"
-    assert msg.type == "text"
-    assert msg.text is not None
-    assert msg.text.body == "Incoming test message from customer"
-
-
 @pytest.mark.asyncio
 async def test_whatsapp_check_connection(mock_settings: Settings) -> None:
     """Verify WhatsApp connection probe."""

@@ -71,6 +71,20 @@ class ProviderNotConfiguredError(AppException):
         )
 
 
+class DatabaseUnavailableError(AppException):
+    """The database could not be reached or was too slow; the caller should retry.
+
+    On the webhook this answers 503, so Meta sends the event again later.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="The database is not available right now. Please retry.",
+            status_code=503,
+            error_code="DATABASE_UNAVAILABLE",
+        )
+
+
 class ProviderNotFoundError(AppException):
     """Raised when an unrecognized provider name is requested."""
 

@@ -4,20 +4,26 @@ import hashlib
 import json
 from typing import Any
 
+import asyncpg
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
-from pydantic import ValidationError
 
-from app.api.dependencies import get_app_settings, get_whatsapp_service, require_admin
+from app.api.dependencies import (
+    get_app_settings,
+    get_pool,
+    get_whatsapp_service,
+    require_admin,
+)
 from app.core.config import Settings
 from app.core.constants import META_SIGNATURE_HEADER
-from app.core.exceptions import SignatureVerificationError
+from app.core.exceptions import DatabaseUnavailableError, SignatureVerificationError
 from app.core.logging import get_logger
 from app.core.security import verify_meta_signature
+from app.messaging.inbound import save_message, save_status
+from app.messaging.parse import ParsedWebhook, parse_webhook
 from app.schemas.common import StandardResponse
 from app.schemas.whatsapp import (
     SendMessageResponse,
     SendTextMessageRequest,
-    WhatsAppWebhookPayload,
 )
 from app.services.whatsapp_service import WhatsAppService
 
@@ -76,9 +82,6 @@ async def webhook_verification_handshake(
     return Response(content=challenge, media_type="text/plain", status_code=200)
 
 
-WHATSAPP_OBJECT = "whatsapp_business_account"
-
-
 def _ignored(reason: str, body: bytes) -> StandardResponse[dict[str, Any]]:
     """Answer 200 so Meta does not retry a body we can never use; log only its size and hash."""
     digest = hashlib.sha256(body).hexdigest()[:12]
@@ -86,19 +89,23 @@ def _ignored(reason: str, body: bytes) -> StandardResponse[dict[str, Any]]:
     return StandardResponse(success=True, data={"status": "ignored", "reason": reason})
 
 
-def _log_event(event: WhatsAppWebhookPayload) -> None:
+def _log_event(event: ParsedWebhook) -> None:
     """Log what arrived without logging what anyone wrote."""
-    for entry in event.entry:
-        for change in entry.changes:
-            for message in change.value.messages or []:
-                logger.info(
-                    "WhatsApp message received: id=%s type=%s from=...%s",
-                    message.id,
-                    message.type,
-                    message.from_[-4:],
-                )
-            for item in change.value.statuses or []:
-                logger.info("WhatsApp status update: id=%s status=%s", item.id, item.status)
+    for message in event.messages:
+        sender = message.phone or message.wa_user_id or ""
+        logger.info(
+            "WhatsApp message received: id=%s type=%s from=...%s",
+            message.wa_message_id,
+            message.type,
+            sender[-4:],
+        )
+    for status in event.statuses:
+        logger.info("WhatsApp status update: id=%s status=%s", status.wa_message_id, status.status)
+
+
+# Errors that mean "the database cannot take this right now": answer 503 so Meta
+# sends the event again later. Items saved before the error are duplicates then.
+_DATABASE_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError)  # incl. TimeoutError
 
 
 @router.post(
@@ -106,8 +113,9 @@ def _log_event(event: WhatsAppWebhookPayload) -> None:
     response_model=StandardResponse[dict[str, Any]],
     summary="Receive WhatsApp Webhook Event",
     description=(
-        "Verifies the X-Hub-Signature-256 header, then parses the event. A signed body that "
-        "cannot be used is answered with 200 and ignored, so Meta does not retry it."
+        "Verifies the X-Hub-Signature-256 header, then saves each message and status in "
+        "its own transaction. A signed body that cannot be used is answered with 200 and "
+        "ignored; if the database cannot save, the answer is 503 so Meta retries."
     ),
 )
 async def receive_webhook_event(
@@ -119,7 +127,7 @@ async def receive_webhook_event(
     ),
     settings: Settings = Depends(get_app_settings),
 ) -> StandardResponse[dict[str, Any]]:
-    """Verify, parse and log an incoming event. Saving and replying come in Phase 1."""
+    """Verify and save an incoming event. Replies are the worker's job (rule 2)."""
     body = await request.body()
 
     # Always checked; with no app secret configured nothing verifies.
@@ -132,15 +140,29 @@ async def receive_webhook_event(
     except (UnicodeDecodeError, json.JSONDecodeError):
         return _ignored("not JSON", body)
 
-    try:
-        event = WhatsAppWebhookPayload.model_validate(raw)
-    except ValidationError:
-        return _ignored("unexpected shape", body)
-    if event.object != WHATSAPP_OBJECT:
-        return _ignored(f"object '{event.object[:40]}'", body)
+    event = parse_webhook(raw)
+    if event is None:
+        return _ignored("not a WhatsApp webhook", body)
 
     _log_event(event)
+    pool = get_pool(request)
+    saved = 0
+    try:
+        for message in event.messages:
+            result = await save_message(pool, message)
+            saved += result.outcome == "saved"
+        for status in event.statuses:
+            await save_status(pool, status)
+    except _DATABASE_ERRORS as exc:
+        logger.error("Could not save webhook event (%s); answering 503", type(exc).__name__)
+        raise DatabaseUnavailableError() from exc
+
     return StandardResponse(
         success=True,
-        data={"status": "received", "object": event.object, "entry_count": len(event.entry)},
+        data={
+            "status": "received",
+            "messages": len(event.messages),
+            "saved": saved,
+            "statuses": len(event.statuses),
+        },
     )

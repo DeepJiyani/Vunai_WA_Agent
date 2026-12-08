@@ -8,9 +8,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.api.dependencies import get_whatsapp_service
-from app.core.config import Settings
 from app.core.exceptions import AuthenticationError, ProviderNotConfiguredError
-from app.core.security import generate_meta_signature
 from app.schemas.whatsapp import SendMessageResponse
 from tests.conftest import ADMIN_HEADERS
 
@@ -126,60 +124,6 @@ async def test_webhook_handshake_invalid_token_returns_401(
     response = await async_client.get("/api/v1/whatsapp/webhook", params=params)
     assert response.status_code == 401
     app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-async def test_receive_webhook_event_with_valid_signature(
-    async_client: AsyncClient,
-    mock_settings: Settings,
-) -> None:
-    """Verify POST /api/v1/whatsapp/webhook accepts valid event with valid HMAC-SHA256 signature."""
-    raw_event = {
-        "object": "whatsapp_business_account",
-        "entry": [
-            {
-                "id": "waba_1234567890",
-                "changes": [
-                    {
-                        "field": "messages",
-                        "value": {
-                            "messaging_product": "whatsapp",
-                            "metadata": {"phone_number_id": "1234567890"},
-                            "contacts": [{"profile": {"name": "Alice"}, "wa_id": "15551234567"}],
-                            "messages": [
-                                {
-                                    "from": "15551234567",
-                                    "id": "wamid.12345",
-                                    "timestamp": "1732350000",
-                                    "type": "text",
-                                    "text": {"body": "Hello API!"},
-                                }
-                            ],
-                        },
-                    }
-                ],
-            }
-        ],
-    }
-
-    body_bytes = json.dumps(raw_event).encode("utf-8")
-    signature = generate_meta_signature(body_bytes, mock_settings.WHATSAPP_APP_SECRET)
-
-    headers = {
-        "X-Hub-Signature-256": signature,
-        "Content-Type": "application/json",
-    }
-    response = await async_client.post(
-        "/api/v1/whatsapp/webhook",
-        content=body_bytes,
-        headers=headers,
-    )
-    assert response.status_code == 200
-
-    data = response.json()
-    assert data["success"] is True
-    assert data["data"]["status"] == "received"
-    assert data["data"]["entry_count"] == 1
 
 
 @pytest.mark.asyncio

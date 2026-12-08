@@ -1,4 +1,7 @@
-"""The Meta webhook: signature always checked, unusable bodies answered with 200 (U3 to U6)."""
+"""The Meta webhook without a database: signature, unusable bodies, 503 (U3 to U5, U9).
+
+Saving valid events is tested against Postgres in tests/db/test_webhook_ingest.py.
+"""
 
 import json
 import logging
@@ -85,27 +88,31 @@ async def test_no_app_secret_configured_rejects_everything(
         assert (await post(async_client, body, headers=headers)).status_code == 403
 
 
-async def test_message_is_logged_without_its_text(
-    async_client: AsyncClient, caplog: pytest.LogCaptureFixture
+class _BrokenPool:
+    """A pool whose database is unreachable."""
+
+    def acquire(self) -> "_BrokenPool":
+        return self
+
+    async def __aenter__(self) -> None:
+        raise OSError("connection refused")
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+async def test_database_unavailable_answers_503_so_meta_retries(
+    app: FastAPI, async_client: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
+    app.state.pool = _BrokenPool()
     body = (FIXTURES / "webhook_text_message.json").read_bytes()
     with caplog.at_level(logging.INFO):
         response = await post(async_client, body)
-    assert response.status_code == 200
-    assert response.json()["data"]["status"] == "received"
-
-    logged = caplog.text
-    assert "wamid.TEST_TEXT_0001" in logged
-    assert "type=text" in logged
-    assert "...4567" in logged
-    assert "યાદ" not in logged and "15551234567" not in logged
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+    assert "યાદ" not in caplog.text
 
 
-async def test_status_update_is_received(
-    async_client: AsyncClient, caplog: pytest.LogCaptureFixture
-) -> None:
-    body = (FIXTURES / "webhook_status.json").read_bytes()
-    with caplog.at_level(logging.INFO):
-        response = await post(async_client, body)
-    assert response.json()["data"]["status"] == "received"
-    assert "wamid.TEST_OUT_0001" in caplog.text and "delivered" in caplog.text
+async def test_no_pool_at_all_answers_503(async_client: AsyncClient) -> None:
+    body = (FIXTURES / "webhook_text_message.json").read_bytes()
+    assert (await post(async_client, body)).status_code == 503
