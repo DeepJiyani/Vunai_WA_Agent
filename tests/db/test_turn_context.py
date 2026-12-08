@@ -24,8 +24,9 @@ async def turn(db: asyncpg.Connection, pool: asyncpg.Pool, user_id: int, reply: 
     held = await take_lock(db, user_id)
     await run_turn(turn_deps(pool, SENDER, model), held)
     await conversations.release(db, held)
-    assert len(model.calls) == 1
-    return model.calls[0]
+    chats = [call for call in model.calls if call.options.json_schema is None]
+    assert len(chats) == 1  # a long session may add a fold call after the reply
+    return chats[0]
 
 
 def said(call: FakeCall) -> str:

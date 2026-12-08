@@ -67,10 +67,16 @@ async def insert_reply(
 
 
 async def open_history(
-    conn: Connection, user_id: int, *, up_to_id: int | None = None, limit: int = HISTORY_ROWS
+    conn: Connection,
+    user_id: int,
+    *,
+    up_to_id: int | None = None,
+    session_id: int | None = None,
+    limit: int = HISTORY_ROWS,
 ) -> list[HistoryMessage]:
     """The messages that are not summarised yet, oldest first: those of the user's
-    open sessions, after the point up to which a session was folded.
+    open sessions, after the point up to which a session was folded. With
+    ``session_id``, only that session's.
 
     At most the latest ``limit``, and none of the user's after ``up_to_id``: a turn
     passes its newest message, because what the user wrote after the turn began
@@ -89,6 +95,7 @@ async def open_history(
               AND s.closed_at IS NULL
               AND (s.folded_through_id IS NULL OR m.id > s.folded_through_id)
               AND ($3::bigint IS NULL OR m.id <= $3 OR m.role = 'assistant')
+              AND ($4::bigint IS NULL OR m.session_id = $4)
               AND (m.role = 'user' OR EXISTS (
                     SELECT 1 FROM outbound_messages o
                     WHERE o.message_id = m.id AND o.status IN ('sent', 'delivered', 'read')))
@@ -100,6 +107,7 @@ async def open_history(
         user_id,
         limit,
         up_to_id,
+        session_id,
     )
     return [
         HistoryMessage(

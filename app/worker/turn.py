@@ -63,6 +63,15 @@ class RetryLater:
 
 
 @dataclass(frozen=True)
+class Answer:
+    """What the user gets for this turn."""
+
+    body: str
+    kind: Kind
+    history_overflowed: bool = False  # older turns did not fit: fold them after the send
+
+
+@dataclass(frozen=True)
 class TurnDeps:
     """What a turn needs, built once by the worker."""
 
@@ -72,6 +81,7 @@ class TurnDeps:
     limiter: LlmLimiter
     bundle: PromptBundle
     context_token_budget: int  # the whole input of one chat call
+    utility_model: str  # writes the summaries
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
@@ -139,6 +149,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     earlier_turns = max(e.attempts for e in batch)  # turns that started on these before
     error: str | None = None
     kind: Kind = "fallback"
+    fold_after = False
     if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
         # Turns on these messages keep dying: stop trying, so they cannot use up the quota.
         error = f"gave up after {MAX_EVENT_ATTEMPTS} attempts"
@@ -163,7 +174,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
                 outcome.seconds,
             )
             return outcome.seconds  # nothing is committed: the messages stay open
-        body, kind = outcome
+        body, kind, fold_after = outcome.body, outcome.kind, outcome.history_overflowed
         crash_points.reached("after_llm")
 
     draft_id = await _commit(
@@ -179,6 +190,8 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         status,
         time.monotonic() - started,
     )
+    if fold_after and session is not None:
+        await session_work.fold_session(deps, claim, session.id, up_to_id=chat[-1].id)
     return 0
 
 
@@ -190,7 +203,7 @@ async def _model_reply(
     language: users.Language,
     earlier_turns: int,
     session: Session | None,
-) -> tuple[str, Kind] | RetryLater:
+) -> Answer | RetryLater:
     """The model's reply, a fixed text if it cannot give one, or "try again later".
 
     The first turn on a message tries the model up to three times within seconds.
@@ -238,13 +251,13 @@ async def _model_reply(
         resets_at = exc.resets_at if isinstance(exc, DailyLimitReached) else quota_day(now)[1]
         logger.warning("User %s: the model's calls for today are used up", user.id)
         time = fallbacks.clock_time(resets_at, user.timezone)
-        return fallbacks.fallback_text("daily_limit", language, time=time), "fallback"
+        return Answer(fallbacks.fallback_text("daily_limit", language, time=time), "fallback")
     except AppException as exc:
         if model_call.is_overload(exc) and earlier_turns < len(OVERLOAD_WAITS_S):
             return RetryLater(OVERLOAD_WAITS_S[earlier_turns])
         logger.error("User %s: no reply from the model (%s)", user.id, exc.error_code)
-        return fallbacks.fallback_text("model_failure", language), "fallback"
-    return reply.text, "reply"
+        return Answer(fallbacks.fallback_text("model_failure", language), "fallback")
+    return Answer(reply.text, "reply", history_overflowed=bool(built.left_out_ids))
 
 
 async def _commit(

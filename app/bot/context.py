@@ -159,7 +159,7 @@ def build_context(
     used = FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + estimate_tokens(block)
     kept, tokens = _fit(rows, answering, max(budget - used, 0))
     kept_ids = {row.id for row in kept}
-    left_out = [row.id for row in rows if row.id not in kept_ids and _text(row)]
+    left_out = [row.id for row in rows if row.id not in kept_ids and row_text(row)]
     return BuiltContext(build_history(kept, answering), block, used + tokens, left_out)
 
 
@@ -201,7 +201,7 @@ def _shorten(text: str | None, limit: int) -> str:
     return shortened if words else ""
 
 
-def _text(row: HistoryMessage) -> str | None:
+def row_text(row: HistoryMessage) -> str | None:
     """A row as the model reads it; None if it is not part of the chat."""
     return message_text(row.type, row.text) if row.role == "user" else row.text or None
 
@@ -220,7 +220,7 @@ def _fit(
     newest_first = [row for row in reversed(rows) if row.id in answering]
     newest_first += [row for row in reversed(rows) if row.id not in answering]
     for row in newest_first:
-        text = _text(row)
+        text = row_text(row)
         if not text:
             continue
         cost = estimate_tokens(text)
@@ -228,14 +228,11 @@ def _fit(
             if not kept:  # the newest message alone is too long: keep its end
                 row = dataclasses.replace(row, text=_keep_end(row.text or "", budget))
                 kept.append(row)
-                used += estimate_tokens(_text(row) or "")
+                used += estimate_tokens(row_text(row) or "")
             break
         kept.append(row)
         used += cost
-    kept.sort(key=lambda row: row.id)
-    while kept and kept[0].role == "assistant":  # the history starts with the user
-        used -= estimate_tokens(kept.pop(0).text or "")
-    return kept, used
+    return sorted(kept, key=lambda row: row.id), used
 
 
 def _keep_end(text: str, limit: int) -> str:

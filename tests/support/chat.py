@@ -67,6 +67,7 @@ def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> Tu
         limiter=LlmLimiter(pool, Settings(_env_file=None).LLM_LIMITS),  # type: ignore[call-arg]
         bundle=load_prompt("gemini", model=FAKE_MODEL),
         context_token_budget=6000,
+        utility_model=FAKE_MODEL,
         session_gap=timedelta(minutes=45),
         late_reply_minutes=15,
         doubt_grace_seconds=120,

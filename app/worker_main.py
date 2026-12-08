@@ -64,6 +64,7 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) 
         limiter=LlmLimiter(pool, settings.LLM_LIMITS),
         bundle=load_prompt("gemini", model=model),
         context_token_budget=settings.CONTEXT_TOKEN_BUDGET,
+        utility_model=FAKE_MODEL if settings.LLM_PROVIDER == "fake" else settings.UTILITY_MODEL,
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
