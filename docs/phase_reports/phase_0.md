@@ -2,7 +2,7 @@
 
 Written on Tuesday 8 December 2026. The detailed plan is `docs/phase_plans/phase_0.md`. The main plan stays at version 1.1.
 
-Phase 0 was planned for 7 to 11 December. The building is finished and the gate was run on 8 December. One gate check is still open: the reboot test in G4, which needs you at the PC.
+Phase 0 was planned for 7 to 11 December. The building is finished and the whole gate passed on 8 December, including the reboot test.
 
 ## 1. Gate results
 
@@ -11,7 +11,7 @@ Phase 0 was planned for 7 to 11 December. The building is finished and the gate 
 | **G1** A clean checkout gives a working database | **Passed** | Fresh `git clone` of commit `4ad6e1c` into a temporary folder, with its own Compose project (`wa_agent_gate`) on port 5433. `scripts.init_env` filled `.env`, `docker compose up -d --wait` came up healthy, and `python -m app.db.migrate` applied `001_extensions`. `--status` listed it as applied, and `psql` showed `vector 0.8.7` and both databases (`wa_agent` and `wa_agent_test`). The temporary project and its volume were then removed; the real volume `wa_agent_pgdata` was not touched |
 | **G2** `scripts/check.ps1` is green | **Passed** | ruff check, ruff format check and pyright found 0 problems; pytest: **214 passed** (unit, route and database tests) |
 | **G3** Webhook through `chat.vunarc.com`, real message logged | **Passed** | Meta's handshake through the tunnel returned the challenge. A "Hi" sent from a phone arrived with a valid signature; the log line has the message ID (`wamid.HBgM…`), the type and the sender's last four digits (`…0812`), and no message text. Through the tunnel, `/docs` and `/api/v1/health` return 404 (only the webhook path is published), and an unsigned POST to the webhook returns 403 |
-| **G4** After a reboot and sign-in, the tunnel and database come back by themselves; the API and worker start with one command each | **Settings checked; reboot test open** | `cloudflared` is a Windows service, Running, start type Automatic. The Postgres container has `restart: unless-stopped`. **Docker Desktop's own "start when you sign in" setting reads off** (a Windows startup entry for it exists, but Docker follows its own setting), so please turn it on (section 5). The reboot test itself is listed in section 5 |
+| **G4** After a reboot and sign-in, the tunnel and database come back by themselves; the API and worker start with one command each | **Passed** | Reboot at 16:05 on 8 December. Without any action, Docker Desktop started (its "start when you sign in" setting was turned on before the test), the Postgres container was running and healthy at 16:06, and the `cloudflared` service (start type Automatic) was Running. The API was started by hand with the runbook command at 16:10. Through the tunnel the webhook address answered 422 (the app is reachable), and a WhatsApp message sent at 16:12 was logged with a valid signature (`WhatsApp message received: id=wamid.HBgM…`) |
 | **G5** Smoke test, limits, templates, website | **Passed, with notes** | Smoke test on `gemini-3.5-flash-lite`: all must-pass cases passed. Limits and gate budgets are in `docs/llm_limits.md`. All six template versions were submitted and **approved by Meta**; Meta moved `update_v1` from Utility to **Marketing** (section 4). Website: `vunarc.com` and `www.vunarc.com` have no web address in DNS, so there is no website on this domain to check; the nameserver move that this check was meant to guard against never happened |
 
 ## 2. What was built
@@ -114,8 +114,6 @@ Every test in sections 6 U1 to U14 and D1 to D11 of the plan exists and passes. 
 
 | Item | Who | When |
 |---|---|---|
-| **G4 reboot test.** Restart Windows and sign in. Then check four things: `docker compose ps` shows Postgres healthy (after Docker Desktop has started); `Get-Service cloudflared` shows Running; you start the API with the runbook command; `curl.exe -s -o NUL -w "%{http_code}" https://chat.vunarc.com/api/v1/whatsapp/webhook` prints 422. Send one WhatsApp message and look for the log line | You (I can read the results with you) | Before or during the Phase 1 planning |
-| Docker Desktop → Settings → General → turn on "Start Docker Desktop when you sign in" | You | Before the reboot test |
 | Payment method on the WhatsApp Business Account | You | Before Phase 4 |
 | The `update_v1` category (Marketing) | Phase 4 plan | Phase 4 |
 
@@ -136,4 +134,4 @@ Every test in sections 6 U1 to U14 and D1 to D11 of the plan exists and passes. 
 
 ## 7. Phase 1 readiness
 
-Phase 1 can start once you say "proceed". It begins with its detailed plan, `docs/phase_plans/phase_1.md`, which comes to you for approval before any code is written. The plan can be written before the G4 reboot test, because nothing in it depends on that test.
+Phase 1 can start once you say "proceed". It begins with its detailed plan, `docs/phase_plans/phase_1.md`, which comes to you for approval before any code is written. 
