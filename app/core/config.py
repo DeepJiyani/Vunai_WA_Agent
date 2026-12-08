@@ -31,6 +31,7 @@ def _default_llm_limits() -> dict[str, ModelLimits]:
         "gemini-3.6-flash": small,
         "gemini-3.8-flash": small,
         "gemini-4-hydrogen": small,
+        "gemini-embedding-001": ModelLimits(per_minute=100, per_day=1000),
     }
 
 

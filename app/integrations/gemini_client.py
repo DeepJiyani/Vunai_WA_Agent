@@ -1,5 +1,6 @@
 """Google Gemini API integration module using the official google-genai SDK."""
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import Any
 
@@ -21,6 +22,7 @@ from app.integrations.base import (
     BaseAIClient,
     ChatMessage,
     ChatOptions,
+    EmbedTask,
     ReasoningEffort,
     SystemPrompt,
     system_text,
@@ -36,6 +38,7 @@ _THINKING_LEVELS: dict[ReasoningEffort, types.ThinkingLevel] = {
     "high": types.ThinkingLevel.HIGH,
 }
 _GEMINI_ROLES = {"user": "user", "assistant": "model"}
+_EMBED_TASKS: dict[EmbedTask, str] = {"document": "RETRIEVAL_DOCUMENT", "query": "RETRIEVAL_QUERY"}
 # Finish reasons that mean a safety filter stopped the reply.
 _SAFETY_FINISHES = frozenset(
     {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
@@ -160,6 +163,8 @@ class GeminiClient(BaseAIClient):
             temperature=options.temperature,
             max_output_tokens=options.max_tokens,
             thinking_config=_thinking_config(target_model, options.reasoning_effort),
+            response_mime_type="application/json" if options.json_schema else None,
+            response_json_schema=options.json_schema,
         )
 
         try:
@@ -178,6 +183,39 @@ class GeminiClient(BaseAIClient):
             raise GeminiIntegrationError(f"Unexpected error: {exc}", status_code=500) from exc
 
         return to_result(response, target_model)
+
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        model: str,
+        task: EmbedTask,
+        dimensions: int | None = None,
+    ) -> list[list[float]]:
+        """Embed ``texts`` in one request with Gemini embed_content."""
+        if not texts:
+            return []
+        config = types.EmbedContentConfig(
+            task_type=_EMBED_TASKS[task], output_dimensionality=dimensions
+        )
+        try:
+            response = await self.client.aio.models.embed_content(
+                model=model, contents=list(texts), config=config
+            )
+        except errors.APIError as exc:
+            raise self._translate_api_error(exc) from exc
+        except httpx2.TransportError as exc:  # DNS, connection and timeout failures
+            logger.error("Gemini network/timeout error: %s", type(exc).__name__)
+            raise GeminiIntegrationError(
+                f"Network error communicating with Gemini: {exc}", status_code=504
+            ) from exc
+
+        vectors = [list(e.values or []) for e in response.embeddings or []]
+        if len(vectors) != len(texts) or not all(vectors):
+            raise GeminiIntegrationError(
+                f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts."
+            )
+        return vectors
 
     @staticmethod
     def _translate_api_error(exc: errors.APIError) -> Exception:

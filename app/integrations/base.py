@@ -1,11 +1,14 @@
 """Base interface and common result structures for AI integrations."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 ChatRole = Literal["user", "assistant"]
 ReasoningEffort = Literal["low", "medium", "high"]
+# What an embedding is for: a stored text to be found later, or the text to search with.
+EmbedTask = Literal["document", "query"]
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,9 @@ class ChatOptions:
     max_tokens: int | None = None
     temperature: float | None = None
     reasoning_effort: ReasoningEffort | None = None
+    # A JSON schema: the reply must be JSON that matches it. The caller still parses
+    # and checks the reply; this only makes the model answer in that shape.
+    json_schema: dict[str, Any] | None = None
 
 
 class BaseAIClient(ABC):
@@ -133,6 +139,25 @@ class BaseAIClient(ABC):
             NotImplementedError: If the provider does not support chat yet.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support chat yet.")
+
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        model: str,
+        task: EmbedTask,
+        dimensions: int | None = None,
+    ) -> list[list[float]]:
+        """One embedding per text, in the same order.
+
+        Args:
+            task: "document" for texts that are stored, "query" for the text searched with.
+            dimensions: Size of each embedding; None for the model's own size.
+
+        Raises:
+            NotImplementedError: If the provider has no embeddings here.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support embeddings.")
 
     @abstractmethod
     async def check_connection(self) -> bool:

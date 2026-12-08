@@ -8,7 +8,7 @@ import asyncpg
 import pytest
 
 from app.core.config import ModelLimits
-from app.core.exceptions import RateLimitExceededError
+from app.core.exceptions import GeminiIntegrationError, RateLimitExceededError
 from app.db.repos import llm_calls
 from app.integrations.base import AIGenerationResult, ChatMessage, ChatOptions
 from app.integrations.fake_client import FakeClient
@@ -158,6 +158,41 @@ async def test_a_429_per_day_stops_the_model_until_the_reset(
         await client.generate_chat(None, HELLO, ChatOptions(model=MODEL))
     assert await value(db, "SELECT error_code FROM llm_calls") == "quota_day"
     assert isinstance(await shared.try_acquire(MODEL, "chat"), DayFull)
+
+
+async def test_limited_client_logs_an_embedding_as_one_call(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    fake = FakeClient()
+    client = LimitedClient(fake, limiter(worker_pool), purpose="smoke", user_id=None)
+
+    vectors = await client.embed(["one", "two", "three"], model=MODEL, task="document")
+    assert await client.embed([], model=MODEL, task="document") == []  # no request, no row
+
+    assert len(vectors) == 3 and len(fake.embed_calls) == 1
+    call = await row(db, "SELECT * FROM llm_calls")
+    assert (call["status"], call["purpose"], call["model"]) == ("ok", "smoke", MODEL)
+    assert call["error_code"] is None and call["input_tokens"] is None
+    assert call["finished_at"] is not None
+
+
+async def test_limited_client_logs_a_failed_embedding(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    shared = limiter(worker_pool)
+    fake = FakeClient()
+    client = LimitedClient(fake, shared, purpose="smoke")
+
+    fake.embed_error = GeminiIntegrationError("busy", status_code=503)
+    with pytest.raises(GeminiIntegrationError):
+        await client.embed(["one"], model=MODEL, task="query")
+    fake.embed_error = RateLimitExceededError("gemini", "quota", details="EmbedRequestsPerDay")
+    with pytest.raises(DailyLimitReached):
+        await client.embed(["one"], model=MODEL, task="query")
+
+    codes = await db.fetch("SELECT status, error_code FROM llm_calls ORDER BY id")
+    assert [tuple(r) for r in codes] == [("failed", "http_503"), ("failed", "quota_day")]
+    assert isinstance(await shared.try_acquire(MODEL, "smoke"), DayFull)
 
 
 async def test_limited_client_needs_the_model(worker_pool: asyncpg.Pool) -> None:

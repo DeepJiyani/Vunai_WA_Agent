@@ -77,13 +77,27 @@ def test_other_purposes_leave_two_calls_a_minute_for_chat() -> None:
     assert run(window(minute=13), "chat") == Go()
 
 
+def test_memory_work_leaves_room_for_chat_and_embeddings_do_not_need_to() -> None:
+    assert run(window(minute=12), "memory") == Go()
+    assert isinstance(run(window(minute=13), "memory"), Wait)
+    assert run(window(minute=14), "embed") == Go()  # its own model: chat is not waiting on it
+
+
 def test_wait_counts_how_many_calls_must_leave_the_window() -> None:
     wait = run(window(minute=15), "eval")  # cap 13: the 3rd oldest must leave
     assert isinstance(wait, Wait) and wait.seconds == pytest.approx(12)
 
 
 @pytest.mark.parametrize(
-    ("purpose", "allowed"), [("chat", 500), ("task", 450), ("browser", 400), ("eval", 350)]
+    ("purpose", "allowed"),
+    [
+        ("chat", 500),
+        ("embed", 500),
+        ("memory", 450),
+        ("task", 450),
+        ("browser", 400),
+        ("eval", 350),
+    ],
 )
 def test_daily_share_per_purpose(purpose: Purpose, allowed: int) -> None:
     assert run(window(today=allowed - 1), purpose) == Go()
@@ -114,6 +128,12 @@ def test_outcomes_for_results() -> None:
     assert outcome(result(text=""), None) == ("failed", "empty")
     assert outcome(result(text="", refusal="safety"), None) == ("failed", "blocked")
     assert outcome(result(text="Kal", cut_off=True), None) == ("failed", "cut_off")
+
+
+def test_a_call_without_text_is_fine_without_a_result() -> None:
+    assert outcome(None, None, has_text=False) == ("ok", None)
+    busy = GeminiIntegrationError("busy", status_code=503)
+    assert outcome(None, busy, has_text=False) == ("failed", "http_503")
 
 
 def test_outcomes_for_errors() -> None:

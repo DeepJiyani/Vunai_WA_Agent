@@ -2,28 +2,42 @@
 
 ``LLM_PROVIDER=fake`` makes the bot use it; the settings refuse it in production.
 By default it answers every chat with a short text quoting the start of the last
-message, so a local dry run shows which messages were answered together. Tests
-queue exact answers, or exceptions to raise, with ``queue``.
+message, so a local dry run shows which messages were answered together. A call
+that asks for JSON gets the smallest answer its schema allows. Tests queue exact
+answers, or exceptions to raise, with ``queue``.
+
+Its embeddings need no model either: each word of a text adds to one position of
+the vector, so texts that share words are close and unrelated texts are not.
 """
 
 import asyncio
+import json
+import math
+import re
+import zlib
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from app.integrations.base import (
     AIGenerationResult,
     BaseAIClient,
     ChatMessage,
     ChatOptions,
+    EmbedTask,
     SystemPrompt,
     system_text,
 )
 
 FAKE_MODEL = "fake"
 QUOTE_CHARS = 40
+FAKE_EMBEDDING_DIMENSIONS = 64
+FAKE_JSON_TEXT = "Fake text"
 # A queued answer: reply text, a full result (to fake a block or a cut-off), or an error.
 FakeAnswer = str | AIGenerationResult | Exception
+
+_WORD = re.compile(r"\w+", re.UNICODE)
 
 
 @dataclass(frozen=True)
@@ -33,6 +47,16 @@ class FakeCall:
     system: str | None
     messages: list[ChatMessage]
     options: ChatOptions
+
+
+@dataclass(frozen=True)
+class FakeEmbedCall:
+    """What one embed call was given."""
+
+    texts: list[str]
+    model: str
+    task: EmbedTask
+    dimensions: int | None
 
 
 def fake_result(text: str, *, model: str = FAKE_MODEL, input_chars: int = 0) -> AIGenerationResult:
@@ -53,6 +77,38 @@ def fake_result(text: str, *, model: str = FAKE_MODEL, input_chars: int = 0) -> 
     )
 
 
+def fake_embedding(text: str, dimensions: int = FAKE_EMBEDDING_DIMENSIONS) -> list[float]:
+    """A unit vector built from the words of ``text``; the same text gives the same vector."""
+    vector = [0.0] * dimensions
+    for word in _WORD.findall(text.lower()):
+        vector[zlib.crc32(word.encode("utf-8")) % dimensions] += 1.0
+    length = math.sqrt(sum(value * value for value in vector))
+    if length == 0:  # no words: any fixed direction, never a zero vector
+        return [1.0] + [0.0] * (dimensions - 1)
+    return [value / length for value in vector]
+
+
+def smallest_json(schema: dict[str, Any]) -> Any:
+    """The smallest value that fits a JSON schema: required fields only, empty lists."""
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema.get("type")
+    if kind == "object":
+        properties = schema.get("properties", {})
+        return {
+            name: smallest_json(properties.get(name, {})) for name in schema.get("required", [])
+        }
+    if kind == "array":
+        return []
+    if kind == "string":
+        return FAKE_JSON_TEXT
+    if kind in ("integer", "number"):
+        return schema.get("minimum", 1)
+    if kind == "boolean":
+        return False
+    return None
+
+
 class FakeClient(BaseAIClient):
     """Answers from a queue, then with a default text; records every call."""
 
@@ -60,6 +116,9 @@ class FakeClient(BaseAIClient):
         self._answers: deque[FakeAnswer] = deque(answers)
         self.delay = delay  # seconds each call takes, to test what happens meanwhile
         self.calls: list[FakeCall] = []
+        self.embed_calls: list[FakeEmbedCall] = []
+        self.embed_error: Exception | None = None  # set it to make embed calls fail
+        self.embed_delay = 0.0
 
     def queue(self, *answers: FakeAnswer) -> None:
         self._answers.extend(answers)
@@ -81,7 +140,7 @@ class FakeClient(BaseAIClient):
         if self.delay:
             await asyncio.sleep(self.delay)
 
-        answer = self._answers.popleft() if self._answers else self._default_text(messages)
+        answer = self._answers.popleft() if self._answers else self._default(messages, options)
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, AIGenerationResult):
@@ -89,10 +148,28 @@ class FakeClient(BaseAIClient):
         input_chars = len(system_text(system) or "") + sum(len(m.content) for m in messages)
         return fake_result(answer, model=options.model or FAKE_MODEL, input_chars=input_chars)
 
-    def _default_text(self, messages: list[ChatMessage]) -> str:
+    def _default(self, messages: list[ChatMessage], options: ChatOptions) -> str:
+        if options.json_schema is not None:
+            return json.dumps(smallest_json(options.json_schema), ensure_ascii=False)
         last = messages[-1].content if messages else ""
         quote = last if len(last) <= QUOTE_CHARS else f"{last[:QUOTE_CHARS]}…"
         return f"Fake reply {len(self.calls)} to: {quote}"
+
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        model: str,
+        task: EmbedTask,
+        dimensions: int | None = None,
+    ) -> list[list[float]]:
+        self.embed_calls.append(FakeEmbedCall(list(texts), model, task, dimensions))
+        if self.embed_delay:
+            await asyncio.sleep(self.embed_delay)
+        if self.embed_error is not None:
+            raise self.embed_error
+        size = dimensions or FAKE_EMBEDDING_DIMENSIONS
+        return [fake_embedding(text, size) for text in texts]
 
     async def check_connection(self) -> bool:
         return True

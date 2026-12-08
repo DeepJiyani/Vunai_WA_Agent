@@ -9,7 +9,7 @@ reserving a row in ``llm_calls``, so two processes can never both take the last 
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
@@ -27,6 +27,7 @@ from app.integrations.base import (
     BaseAIClient,
     ChatMessage,
     ChatOptions,
+    EmbedTask,
     SystemPrompt,
 )
 from app.integrations.fake_client import FAKE_MODEL
@@ -48,6 +49,8 @@ class Priority:
 
 PRIORITIES: dict[Purpose, Priority] = {
     "chat": Priority(day_share=1.0, minute_reserve=0),
+    "memory": Priority(day_share=0.9, minute_reserve=2),
+    "embed": Priority(day_share=1.0, minute_reserve=0),
     "task": Priority(day_share=0.9, minute_reserve=2),
     "browser": Priority(day_share=0.8, minute_reserve=2),
     "eval": Priority(day_share=0.7, minute_reserve=2),
@@ -108,10 +111,19 @@ def decide(
 
 
 def outcome(
-    result: AIGenerationResult | None, error: BaseException | None
+    result: AIGenerationResult | None,
+    error: BaseException | None,
+    *,
+    has_text: bool = True,
 ) -> tuple[CallStatus, str | None]:
-    """The status and error code to record for a finished call."""
+    """The status and error code to record for a finished call.
+
+    ``has_text`` is False for a call that returns no text (an embedding): it is fine
+    without a result.
+    """
     if error is None:
+        if not has_text:
+            return "ok", None
         problem = result.problem if result else "empty"
         return ("failed", problem) if problem else ("ok", None)
     if isinstance(error, asyncio.CancelledError):
@@ -176,10 +188,11 @@ class LlmLimiter:
         latency_ms: int,
         result: AIGenerationResult | None = None,
         error: BaseException | None = None,
+        has_text: bool = True,
     ) -> None:
         """Record how the call ended. A failure here is logged, never raised: the row
         stays reserved, still counts, and is marked abandoned later."""
-        status, error_code = outcome(result, error)
+        status, error_code = outcome(result, error, has_text=has_text)
         try:
             async with self._pool.acquire() as conn:
                 await llm_calls.finish(
@@ -242,6 +255,36 @@ class LimitedClient(BaseAIClient):
             raise
         await self.limiter.finish(call_id, latency_ms=_ms_since(started), result=result)
         return result
+
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        model: str,
+        task: EmbedTask,
+        dimensions: int | None = None,
+    ) -> list[list[float]]:
+        """One request, one slot, whatever the number of texts.
+
+        Raises DailyLimitReached when the embedding model's calls for today are used up.
+        """
+        if not texts:
+            return []
+        call_id = await self.limiter.acquire(model, self.purpose, self.user_id)
+        started = time.perf_counter()
+        try:
+            vectors = await self.client.embed(texts, model=model, task=task, dimensions=dimensions)
+        except BaseException as exc:
+            await asyncio.shield(
+                self.limiter.finish(
+                    call_id, latency_ms=_ms_since(started), error=exc, has_text=False
+                )
+            )
+            if is_daily_quota(exc):
+                raise DailyLimitReached(model, quota_day(datetime.now(UTC))[1]) from exc
+            raise
+        await self.limiter.finish(call_id, latency_ms=_ms_since(started), has_text=False)
+        return vectors
 
     async def check_connection(self) -> bool:
         return await self.client.check_connection()
