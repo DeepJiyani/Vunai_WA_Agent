@@ -62,7 +62,27 @@ Phase 1 was planned for 9 to 21 December. The building was finished, and the gat
 
 **Documents** (step 14): the runbook (inviting users, sending by hand, what happens while something is down, a local run without WhatsApp or quota, new troubleshooting rows), the architecture (how a message is answered, and the rules that keep it correct), the README and the Meta notes.
 
-**Commits:** steps 1 to 7 are committed on the branch `phase-1` (`19fcc00` to `2b697ab`). The rest is not committed yet (section 6).
+**Commits** (branch `phase-1`, local, not pushed; `main` is unchanged at `1ad1056`):
+
+| Commit | Content |
+|---|---|
+| `19fcc00` | Step 1: the plan, the model from `AGENT_MODEL` |
+| `5130904` | Step 2: chat tables and plain-SQL repos |
+| `a2399bf` | Steps 3 and 4: the webhook saves every message and status, item by item |
+| `31c25ac` | Step 5: scripts to invite users and post signed test webhooks |
+| `d815f55` | Step 6: one reply function with clean-up, and a fake model |
+| `2b697ab` | Step 7: shared model-call limiter in Postgres |
+| `10cb595` | D2: serve invited numbers only |
+| `9e9e0b8` | Step 8: WhatsApp send outcomes, read mark with typing, dry run |
+| `911578d` | Step 9: outbound protocol |
+| `724bd04` | Step 10: chat worker |
+| `f364cf9` | Step 11: one chat turn |
+| `531743b` | Step 12: jobs loop, worker process, admin send through the worker |
+| `3a944bf` | Step 13: crash recovery and end-to-end tests |
+| `1c4c93f` | Step 14: documents |
+| `666de17` | Step 16: this report |
+
+Only the last commit's state was tested as a whole (447 tests); the commits were split by file.
 
 ## 3. Tests
 
@@ -103,7 +123,6 @@ Every test listed in section 6 of the plan exists in some form, except D10's "on
 
 | Item | Who | When |
 |---|---|---|
-| Commit steps 8 to 14, D2 and this report on `phase-1` (the commit was blocked by a permission check; it needs your explicit go-ahead) | You, then me | Before Phase 2 |
 | Merge `phase-1` into `main` | You decide | Before Phase 2 |
 | Check the Gujarati and Hindi fixed texts (plan section 3.8; `private_test` is no longer used) | You | Any time |
 | Payment method on the WhatsApp account | You | Before Phase 4 |
@@ -122,4 +141,4 @@ Every test listed in section 6 of the plan exists in some form, except D10's "on
 
 ## 8. Phase 2 readiness
 
-Phase 2 can start once the open commits are made and you say "proceed". It begins with its detailed plan, `docs/phase_plans/phase_2.md`, which comes to you for approval before any code is written.
+Phase 2 can start once you say "proceed". It begins with its detailed plan, `docs/phase_plans/phase_2.md`, which comes to you for approval before any code is written.
