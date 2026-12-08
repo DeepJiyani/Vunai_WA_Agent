@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import asyncpg
 
 from app.core.logging import get_logger
+from app.db.pool import DATABASE_ERRORS
 from app.db.repos import conversations
 from app.db.repos.conversations import Claim, LockLost
 from app.worker.lock import RENEWALS_PER_LEASE, keep_locks
@@ -106,9 +107,10 @@ class ChatWorker:
             try:
                 started = await self._claim_one()
                 errors = 0
-            except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as exc:
+            except DATABASE_ERRORS as exc:
                 errors += 1
                 logger.error("Cannot look for work (%s)", type(exc).__name__)
+                await self._pool.expire_connections()  # the next try gets fresh ones
                 await _wait(stop, min(2.0**errors, MAX_ERROR_WAIT_S))
                 continue
             if not started:
@@ -158,7 +160,7 @@ class ChatWorker:
         try:
             async with self._pool.acquire() as conn:
                 await conversations.release(conn, claim, retry_in_seconds=cooldown)
-        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as exc:
+        except DATABASE_ERRORS as exc:
             logger.warning(
                 "Could not release user %s (%s); the lease will run out",
                 claim.user_id,

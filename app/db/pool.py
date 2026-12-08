@@ -16,6 +16,16 @@ API_SERVER_SETTINGS = {
     "statement_timeout": "2s",
     "idle_in_transaction_session_timeout": "5s",
 }
+# What a lost or broken database connection raises. asyncpg reports a connection that
+# died in the middle of a query as InternalClientError, which is none of the others.
+DATABASE_ERRORS = (
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,
+    OSError,
+    TimeoutError,
+)
+
 # The worker can wait longer, but a dead client must never hold row locks for long.
 WORKER_SERVER_SETTINGS = {"idle_in_transaction_session_timeout": "30s"}
 

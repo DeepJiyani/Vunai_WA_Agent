@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 import asyncpg
 
 from app.core.logging import get_logger
+from app.db.pool import DATABASE_ERRORS
 from app.db.repos import conversations
 from app.db.repos.conversations import Claim
 
@@ -34,7 +35,7 @@ async def keep_locks(
         try:
             async with pool.acquire() as conn:
                 alive = await conversations.renew(conn, claims)
-        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as exc:
+        except DATABASE_ERRORS as exc:
             logger.warning("Could not renew %s locks: %s", len(claims), type(exc).__name__)
             continue
         for claim in claims:

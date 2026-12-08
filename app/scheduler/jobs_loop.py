@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 import asyncpg
 
 from app.core.logging import get_logger
-from app.db.pool import Connection
+from app.db.pool import DATABASE_ERRORS, Connection
 from app.db.repos import jobs
 from app.db.repos.jobs import Job
 
@@ -56,7 +56,7 @@ class JobsLoop:
         while not stop.is_set():
             try:
                 await self.run_due()
-            except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+            except DATABASE_ERRORS as exc:
                 logger.error("Cannot look for jobs (%s)", type(exc).__name__)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=self._poll_seconds)
