@@ -1,0 +1,8 @@
+# Gemini generation settings (free API tier).
+# gemini-3.5-flash-lite: usable daily quota and ~2 s replies. gemini-3.6-flash is allowed
+# only 20 requests/day on the free tier; try it again once billing is enabled.
+model = "gemini-3.5-flash-lite"
+max_tokens = 2048
+temperature = 0.8
+# Mapped to a thinking level on Gemini 3+ (a thinking budget on Gemini 2.x).
+reasoning_effort = "low"

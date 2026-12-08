@@ -1,0 +1,8 @@
+# Claude generation settings. Temperature is not supported by current Claude models.
+# claude-sonnet-5-5: 0 failed checks on 18 of the harder eval turns (2026-12-02), median
+# reply ~4 s. claude-haiku-5-5 costs about 20x less but still failed ~13 of 115 checks
+# (either/or questions, gendered self-references); switch back with /model if cost matters.
+model = "claude-sonnet-5-5"
+max_tokens = 1024
+# medium was the tested setting. "low" may cut latency on Sonnet; re-run evals before switching.
+reasoning_effort = "medium"

@@ -1,0 +1,59 @@
+# Hindi: Devanagari script and romanized Hinglish.
+
+- id: hin-native-new-job
+  title: Hindi script, first week at a new job
+  tags: [hindi, native]
+  turns:
+    - user: "नई नौकरी का पहला हफ्ता है, सब कुछ बहुत अलग लग रहा है"
+    - user: "बॉस अच्छे हैं पर टीम में कोई ज़्यादा बात नहीं करता"
+
+- id: hin-native-mother-health
+  title: Hindi script, mother unwell, report tomorrow
+  tags: [hindi, native, time, subtext]
+  now: "2026-11-28T20:00:00+05:30"
+  turns:
+    - user: "माँ की तबीयत ठीक नहीं है, डॉक्टर ने कुछ टेस्ट करवाने को बोला है"
+    - user: "रिपोर्ट कल आएगी"
+      note: "kal = tomorrow (Sunday)"
+    - user: "डर लग रहा है"
+      note: "be present; no lecture, no stacked questions"
+
+- id: hin-native-polite-aap
+  title: Hindi script, polite aap question
+  tags: [hindi, native, register]
+  turns:
+    - user: "क्या आप बता सकते हैं कि रात को अच्छी नींद के लिए क्या करना चाहिए?"
+      note: "respectful but conversational, not shuddh/formal Hindi; plain text, no list"
+      expect: devanagari
+    - user: "मैं रात को फ़ोन बहुत चलाता हूँ"
+
+- id: hinglish-mood-off
+  title: Hinglish, mood off for no reason
+  tags: [hindi, romanized, subtext]
+  turns:
+    - user: "yaar aaj mood bilkul off hai"
+    - user: "pata nahi, bas kuch accha nahi lag raha"
+    - user: "hmm"
+      note: "stay in Hinglish; just be present"
+
+- id: hinglish-weekend
+  title: Hinglish, no weekend plans
+  tags: [hindi, romanized]
+  turns:
+    - user: "weekend pe kya karu kuch samajh nahi aa raha"
+    - user: "ghar pe hi rehna hai, bahar jaane ka mann nahi hai"
+
+- id: hinglish-gym
+  title: Hinglish, gym but no weight loss
+  tags: [hindi, romanized]
+  turns:
+    - user: "3 mahine se gym ja raha hoon par weight kam hi nahi ho raha"
+    - user: "diet to theek hi hai, bas raat ko thoda zyada kha leta hoon"
+
+- id: hinglish-female-interview
+  title: Hinglish, user refers to herself as female
+  tags: [hindi, romanized, gender]
+  turns:
+    - user: "aaj interview tha, bahut nervous thi main"
+      note: "user is female (nervous thi): don't use male forms for her"
+    - user: "lagta hai theek hi gaya, result monday ko aayega"

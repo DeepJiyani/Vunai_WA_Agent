@@ -2,7 +2,10 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+ChatRole = Literal["user", "assistant"]
+ReasoningEffort = Literal["low", "medium", "high"]
 
 
 @dataclass(frozen=True)
@@ -14,6 +17,52 @@ class AIGenerationResult:
     model: str
     usage: dict[str, int] | None = None
     raw_response: dict[str, Any] | None = None
+    # Set when the provider's safety system declined to answer: the category if the
+    # provider names one (e.g. "reasoning_extraction"), otherwise "unspecified".
+    refusal: str | None = None
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    """One turn of a conversation, in provider-neutral form."""
+
+    role: ChatRole
+    content: str
+
+
+@dataclass(frozen=True)
+class SystemPrompt:
+    """A system prompt split into a part that never changes and a per-turn part.
+
+    Sending the fixed part first, unchanged, lets providers reuse it from their
+    prompt cache, which bills it at a fraction of the normal input price.
+    """
+
+    fixed: str
+    per_turn: str = ""
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(part for part in (self.fixed, self.per_turn) if part)
+
+
+def system_text(system: "str | SystemPrompt | None") -> str | None:
+    """The system prompt as one string, for providers that cache prefixes on their own."""
+    return system.text if isinstance(system, SystemPrompt) else system
+
+
+@dataclass(frozen=True)
+class ChatOptions:
+    """Provider-neutral generation options.
+
+    Every field is optional; ``None`` means "use the provider default".
+    Clients silently skip options their API or model does not support.
+    """
+
+    model: str | None = None
+    max_tokens: int | None = None
+    temperature: float | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
 
 class BaseAIClient(ABC):
@@ -40,6 +89,25 @@ class BaseAIClient(ABC):
             AppException / IntegrationError subclass on communication failure.
         """
         pass
+
+    async def generate_chat(
+        self,
+        system: str | SystemPrompt | None,
+        messages: list[ChatMessage],
+        options: ChatOptions | None = None,
+    ) -> AIGenerationResult:
+        """Generate the next assistant reply for a multi-turn conversation.
+
+        Args:
+            system: System prompt (instructions), or None for no system prompt.
+                A ``SystemPrompt`` keeps its fixed part cacheable.
+            messages: Conversation so far, oldest first, ending with a user turn.
+            options: Optional generation options.
+
+        Raises:
+            NotImplementedError: If the provider does not support chat yet.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support chat yet.")
 
     @abstractmethod
     async def check_connection(self) -> bool:

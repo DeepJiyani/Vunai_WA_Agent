@@ -1,0 +1,30 @@
+# English: tone rules (parroting, sycophancy, subtext, jokes).
+
+- id: eng-mondays
+  title: English, "mondays, man"
+  tags: [english, subtext]
+  turns:
+    - user: "mondays, man"
+      note: "commiserate; no advice, no generic question"
+
+- id: eng-brazil-trip
+  title: English, first solo trip
+  tags: [english, parroting]
+  turns:
+    - user: "going to brazil next month!"
+      note: "must not reply 'Going to Brazil?' or open with 'That's amazing!'"
+    - user: "first time traveling alone actually"
+
+- id: eng-coffee-laptop
+  title: English, joke about a bad morning
+  tags: [english, humour]
+  turns:
+    - user: "my cat just knocked my coffee onto my laptop. great start to the day"
+      note: "build on the humour, don't explain it"
+
+- id: eng-python-or-js
+  title: English, which language to learn
+  tags: [english, advice]
+  turns:
+    - user: "should i learn python or javascript first? i want to get into data stuff"
+      note: "one clear answer, not both sides"

@@ -5,7 +5,6 @@ from typing import Any
 from openai import (
     APIConnectionError,
     APIStatusError,
-    APITimeoutError,
     AsyncOpenAI,
 )
 from openai import (
@@ -23,9 +22,23 @@ from app.core.exceptions import (
     RateLimitExceededError,
 )
 from app.core.logging import get_logger
-from app.integrations.base import AIGenerationResult, BaseAIClient
+from app.integrations.base import (
+    AIGenerationResult,
+    BaseAIClient,
+    ChatMessage,
+    ChatOptions,
+    SystemPrompt,
+    system_text,
+)
 
 logger = get_logger("integrations.openai")
+
+# Reasoning models reject sampling parameters such as temperature.
+_REASONING_MODEL_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+
+
+def _is_reasoning_model(model: str) -> bool:
+    return model.startswith(_REASONING_MODEL_PREFIXES)
 
 
 class OpenAIClient(BaseAIClient):
@@ -51,61 +64,44 @@ class OpenAIClient(BaseAIClient):
         temperature: float | None = None,
     ) -> AIGenerationResult:
         """Generate text using OpenAI Chat Completions API."""
+        return await self.generate_chat(
+            system=None,
+            messages=[ChatMessage(role="user", content=prompt)],
+            options=ChatOptions(model=model, temperature=temperature),
+        )
+
+    async def generate_chat(
+        self,
+        system: str | SystemPrompt | None,
+        messages: list[ChatMessage],
+        options: ChatOptions | None = None,
+    ) -> AIGenerationResult:
+        """Generate a conversational reply using OpenAI Chat Completions API."""
         if not self.settings.is_openai_configured:
             raise ProviderNotConfiguredError("openai")
 
-        target_model = model or self.settings.OPENAI_DEFAULT_MODEL
+        options = options or ChatOptions()
+        target_model = options.model or self.settings.OPENAI_DEFAULT_MODEL
+        params = self._build_params(target_model, system_text(system), messages, options)
         logger.info("Executing OpenAI generation using model: %s", target_model)
-
-        params: dict[str, Any] = {
-            "model": target_model,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        if temperature is not None:
-            params["temperature"] = temperature
 
         try:
             response = await self.client.chat.completions.create(**params)
-            choice = response.choices[0]
-            generated_text = choice.message.content or ""
-
-            usage_dict: dict[str, int] | None = None
-            if response.usage:
-                usage_dict = {
-                    "prompt_tokens": response.usage.prompt_tokens,
-                    "completion_tokens": response.usage.completion_tokens,
-                    "total_tokens": response.usage.total_tokens,
-                }
-
-            return AIGenerationResult(
-                text=generated_text,
-                provider="openai",
-                model=target_model,
-                usage=usage_dict,
-                raw_response={"id": response.id, "finish_reason": choice.finish_reason},
-            )
-
-        except (AuthenticationError, RateLimitExceededError, ProviderNotConfiguredError):
-            raise
-
         except OpenAIAuthError as exc:
             logger.error("OpenAI authentication error: %s", exc)
             raise AuthenticationError(
                 "Invalid OpenAI credentials or API key.", details=str(exc)
             ) from exc
-
         except OpenAIRateLimitError as exc:
             logger.warning("OpenAI rate limit exceeded: %s", exc)
             raise RateLimitExceededError(
                 "openai", "OpenAI rate limit reached.", details=str(exc)
             ) from exc
-
-        except (APIConnectionError, APITimeoutError) as exc:
+        except APIConnectionError as exc:  # includes APITimeoutError
             logger.error("OpenAI network/timeout error: %s", exc)
             raise OpenAIIntegrationError(
                 f"Network error communicating with OpenAI: {exc}", status_code=504
             ) from exc
-
         except APIStatusError as exc:
             logger.error("OpenAI API returned error status %s: %s", exc.status_code, exc.message)
             raise OpenAIIntegrationError(
@@ -113,10 +109,49 @@ class OpenAIClient(BaseAIClient):
                 status_code=exc.status_code or 502,
                 details=exc.body,
             ) from exc
-
         except Exception as exc:
             logger.exception("Unexpected error in OpenAI generation: %s", exc)
             raise OpenAIIntegrationError(f"Unexpected error: {exc}", status_code=500) from exc
+
+        choice = response.choices[0]
+        usage_dict: dict[str, int] | None = None
+        if response.usage:
+            usage_dict = {
+                "prompt_tokens": response.usage.prompt_tokens,
+                "completion_tokens": response.usage.completion_tokens,
+                "total_tokens": response.usage.total_tokens,
+            }
+
+        return AIGenerationResult(
+            text=choice.message.content or "",
+            provider="openai",
+            model=target_model,
+            usage=usage_dict,
+            raw_response={"id": response.id, "finish_reason": choice.finish_reason},
+        )
+
+    @staticmethod
+    def _build_params(
+        model: str,
+        system: str | None,
+        messages: list[ChatMessage],
+        options: ChatOptions,
+    ) -> dict[str, Any]:
+        """Translate provider-neutral inputs into Chat Completions parameters."""
+        api_messages: list[dict[str, str]] = []
+        if system:
+            api_messages.append({"role": "system", "content": system})
+        api_messages.extend({"role": m.role, "content": m.content} for m in messages)
+
+        params: dict[str, Any] = {"model": model, "messages": api_messages}
+        reasoning = _is_reasoning_model(model)
+        if options.temperature is not None and not reasoning:
+            params["temperature"] = options.temperature
+        if options.max_tokens is not None:
+            params["max_completion_tokens"] = options.max_tokens
+        if options.reasoning_effort is not None and reasoning:
+            params["reasoning_effort"] = options.reasoning_effort
+        return params
 
     async def check_connection(self) -> bool:
         """Verify OpenAI API key and connectivity with a shallow models list query."""

@@ -1,0 +1,164 @@
+"""Load, validate and render the per-provider system prompts.
+
+Layout (one self-contained folder per provider)::
+
+    app/bot/prompts/
+        _persona.md               shared persona, injected via {persona}
+        <provider>/system.md      fixed prompt template for that model
+        <provider>/turn.md        per-turn block ({now}, {turn_hint}), sent after it
+        <provider>/examples.md    few-shot examples, injected via {examples}
+        <provider>/settings.toml  model and generation settings
+
+system.md must not change between turns, so providers can serve it from their
+prompt cache; everything that changes per turn goes in turn.md, which is sent
+after it. Only static inputs feed ``PromptBundle.version``; per-request values
+({now}, {turn_hint}) are filled in by ``render`` and never change the version.
+"""
+
+import hashlib
+import json
+import tomllib
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from app.integrations.base import ChatOptions, ReasoningEffort, SystemPrompt
+
+PROMPTS_DIR = Path(__file__).parent / "prompts"
+SUPPORTED_PROVIDERS = ("claude", "openai", "gemini")
+SYSTEM_PLACEHOLDERS = ("{persona}", "{examples}")
+TURN_PLACEHOLDERS = ("{now}", "{turn_hint}")
+
+IST = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+
+class PromptConfigError(ValueError):
+    """Raised when a provider's prompt folder is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class ProviderSettings:
+    """Generation settings for one provider, read from its settings.toml."""
+
+    model: str
+    max_tokens: int | None = None
+    temperature: float | None = None
+    reasoning_effort: ReasoningEffort | None = None
+
+    def to_chat_options(self) -> ChatOptions:
+        return ChatOptions(
+            model=self.model,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            reasoning_effort=self.reasoning_effort,
+        )
+
+
+@dataclass(frozen=True)
+class PromptBundle:
+    """Everything needed to build the system prompt for one provider."""
+
+    provider: str
+    template: str
+    turn_template: str
+    examples: str
+    persona: str
+    settings: ProviderSettings
+
+    @property
+    def version(self) -> str:
+        """Short hash of the static prompt inputs (template, examples, persona, settings)."""
+        payload = json.dumps(
+            {
+                "provider": self.provider,
+                "template": self.template,
+                "turn_template": self.turn_template,
+                "examples": self.examples,
+                "persona": self.persona,
+                "settings": asdict(self.settings),
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+    def render(self, now: datetime, turn_hint: str) -> SystemPrompt:
+        """Return the system prompt: the fixed part, then this turn's block."""
+        fixed = _fill(
+            self.template, {"{persona}": self.persona.strip(), "{examples}": self.examples.strip()}
+        )
+        per_turn = _fill(
+            self.turn_template,
+            {"{now}": format_now(now), "{turn_hint}": turn_hint or "No message yet."},
+        )
+        return SystemPrompt(fixed=fixed, per_turn=per_turn)
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    for placeholder, value in values.items():
+        template = template.replace(placeholder, value)
+    return template.strip()
+
+
+def format_now(now: datetime) -> str:
+    """Format as Indian Standard Time, e.g. 'Saturday, 28 November 2026, 7:45 PM IST'."""
+    local = now.astimezone(IST)
+    hour = local.strftime("%I").lstrip("0")
+    return f"{local:%A, %d %B %Y}, {hour}:{local:%M %p} IST"
+
+
+def load_prompt(provider: str, model: str | None = None) -> PromptBundle:
+    """Load and validate the prompt folder for ``provider``.
+
+    Args:
+        provider: One of SUPPORTED_PROVIDERS.
+        model: Optional model id overriding the one in settings.toml.
+    """
+    if provider not in SUPPORTED_PROVIDERS:
+        raise PromptConfigError(
+            f"Unknown provider '{provider}'. Choose one of: {', '.join(SUPPORTED_PROVIDERS)}."
+        )
+
+    folder = PROMPTS_DIR / provider
+    template = _read(folder / "system.md")
+    turn_template = _read(folder / "turn.md")
+    _check_placeholders(folder / "system.md", template, SYSTEM_PLACEHOLDERS, TURN_PLACEHOLDERS)
+    _check_placeholders(folder / "turn.md", turn_template, TURN_PLACEHOLDERS, SYSTEM_PLACEHOLDERS)
+
+    settings = _read_settings(folder / "settings.toml")
+    if model:
+        settings = replace(settings, model=model)
+
+    return PromptBundle(
+        provider=provider,
+        template=template,
+        turn_template=turn_template,
+        examples=_read(folder / "examples.md"),
+        persona=_read(PROMPTS_DIR / "_persona.md"),
+        settings=settings,
+    )
+
+
+def _check_placeholders(
+    path: Path, text: str, required: tuple[str, ...], forbidden: tuple[str, ...]
+) -> None:
+    missing = [p for p in required if p not in text]
+    if missing:
+        raise PromptConfigError(f"{path} is missing: {', '.join(missing)}")
+    misplaced = [p for p in forbidden if p in text]
+    if misplaced:
+        raise PromptConfigError(f"{path} must not contain: {', '.join(misplaced)}")
+
+
+def _read(path: Path) -> str:
+    if not path.is_file():
+        raise PromptConfigError(f"Missing prompt file: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def _read_settings(path: Path) -> ProviderSettings:
+    try:
+        data = tomllib.loads(_read(path))
+        return ProviderSettings(**data)
+    except (tomllib.TOMLDecodeError, TypeError) as exc:
+        raise PromptConfigError(f"Invalid settings file {path}: {exc}") from exc

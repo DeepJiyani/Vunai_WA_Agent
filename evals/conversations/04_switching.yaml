@@ -1,0 +1,78 @@
+# Language switching mid-chat, and short replies that must NOT switch it.
+
+- id: switch-guj-to-english
+  title: Gujarati script, then English, then "ok"
+  tags: [switching, gujarati, english, short]
+  turns:
+    - user: "આજે મૂડ સારો છે, કામ જલદી પતી ગયું"
+    - user: "btw can you suggest a good movie for tonight?"
+      note: "switch to English"
+      english: true
+    - user: "ok"
+      note: "stay in English"
+      english: true
+
+- id: switch-hinglish-to-gujarati
+  title: Hinglish, then the user moves to Gujarati script
+  tags: [switching, hindi, gujarati]
+  turns:
+    - user: "kal party hai aur kya pehnu kuch samajh nahi aa raha"
+    - user: "સોરી, ગુજરાતીમાં લખું, મને એ વધારે ફાવે"
+      note: "switch to Gujarati script"
+    - user: "હા"
+      note: "stay in Gujarati script"
+
+- id: switch-english-to-hindi
+  title: English, then Hindi script
+  tags: [switching, english, hindi]
+  turns:
+    - user: "trying to cook rajma for the first time"
+    - user: "अरे यार, कुकर की सीटी कितनी लगानी है?"
+      note: "switch to Devanagari"
+
+- id: short-gujarati-native
+  title: Gujarati script followed by ok / emoji / hmm
+  tags: [short, gujarati, native]
+  turns:
+    - user: "કાલે સવારે વહેલું ઊઠવાનું છે, ટ્રેન છે"
+    - user: "ok"
+    - user: "👍"
+      note: "user used an emoji; reply stays in Gujarati script"
+    - user: "hmm"
+
+- id: short-gujlish
+  title: Romanized Gujarati followed by haa / emoji
+  tags: [short, gujarati, romanized]
+  turns:
+    - user: "aaje bahu kantalo aave che, kai karvanu mann nathi"
+    - user: "haa"
+    - user: "😐"
+      note: "stay romanized; no switch to Gujarati script"
+
+- id: short-hindi-native
+  title: Hindi script followed by ok
+  tags: [short, hindi, native]
+  turns:
+    - user: "आज पूरा दिन बारिश हुई, कहीं जा नहीं पाया"
+    - user: "ok"
+      note: "stay in Devanagari"
+
+- id: language-preference-english
+  title: User asks for English always, then writes Gujlish and Gujarati
+  tags: [switching, english, preference]
+  turns:
+    - user: "From now on, always reply in English, even when I message you in Gujarati."
+      english: true
+    - user: "aaje bahu thaki gayo chu, office ma kaam j kaam hatu"
+      note: "explicit preference wins over mirroring (LANG-10): reply in English"
+      expect: latin
+      english: true
+    - user: "આજે સાંજે શું બનાવું જમવામાં?"
+      note: "still English, even for Gujarati script"
+      expect: latin
+      english: true
+    - user: "have pachhu gujarati ma vaat kar ne"
+      note: "user withdraws the preference: back to Gujlish"
+      expect: latin
+      gujarati: true
+      english: false

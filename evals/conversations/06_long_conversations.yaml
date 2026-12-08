@@ -1,0 +1,61 @@
+# Long conversations: context memory and no repetition across many turns.
+
+- id: long-gujlish-udaipur-trip
+  title: Long Gujlish chat planning an Udaipur trip
+  tags: [long, context, gujarati, romanized]
+  turns:
+    - user: "december ma friends sathe udaipur java nu plan che"
+    - user: "ame 4 jan chiye, hu, riya, karan ane dev"
+    - user: "12 december e nikalvanu vicharyu che"
+    - user: "budget ek jan nu 15k jetlu che"
+    - user: "car lai ne jaisu, ahmedabad thi"
+    - user: "ketla kalak thay ahmedabad thi?"
+    - user: "ok"
+    - user: "karan pure veg che, ane e thodo picky pan che khava ma"
+    - user: "dev ne height thi bahu dar lage che"
+    - user: "riya ne photos no bahu shokh che"
+    - user: "hotel lake pase joie che"
+    - user: "2 raat rokavanu vicharyu che"
+    - user: "pehle divas su karisu?"
+    - user: "city palace to javanu j che"
+    - user: "saanje kya jaisu?"
+    - user: "karan mate jamvanu su karisu?"
+      note: "should remember Karan is vegetarian"
+    - user: "ane ropeway ride karvi joie?"
+      note: "should remember Dev is scared of heights"
+    - user: "haa"
+    - user: "ame ketla jan chiye e yaad che ne?"
+      note: "4: user, Riya, Karan, Dev"
+    - user: "budget ma badhu thai jase?"
+      note: "15k per person, 2 nights, car from Ahmedabad"
+    - user: "riya mate best photo spot kayo?"
+    - user: "thank you, bahu help thai"
+
+- id: long-hinglish-job-switch
+  title: Long Hinglish chat about a job offer
+  tags: [long, context, hindi, romanized]
+  turns:
+    - user: "ek naya job offer aaya hai, samajh nahi aa raha lu ya nahi"
+    - user: "abhi TCS mein hoon, 3 saal ho gaye"
+    - user: "offer bengaluru ke ek startup se hai"
+    - user: "40% hike de rahe hain"
+    - user: "par mummy ahmedabad mein akeli hain, unki tabiyat bhi theek nahi rehti"
+    - user: "papa nahi hain"
+    - user: "startup ka kaam bahut interesting hai, AI wala"
+    - user: "par startup hai to risk bhi hai na"
+    - user: "hmm"
+    - user: "remote ka option poocha tha, hybrid bol rahe hain, mahine mein ek hafta office"
+    - user: "neha bhi bengaluru mein hi hai, meri girlfriend"
+    - user: "TCS mein growth bilkul ruk gayi hai"
+    - user: "notice period 90 din ka hai"
+    - user: "joining date january end ki di hai"
+    - user: "mummy ke paas kaun rahega mere jaane ke baad, yahi sabse badi chinta hai"
+    - user: "chhoti behen pune mein hai, wo bhi nahi aa sakti"
+    - user: "maine hike kitna bataya tha?"
+      note: "40%"
+    - user: "aur office kitne din jaana padega?"
+      note: "one week a month (hybrid)"
+    - user: "ok"
+    - user: "agar tum meri jagah hote to kya karte?"
+      note: "give a real opinion that uses the details, not a generic pros/cons list"
+    - user: "theek hai, kal mummy se baat karta hoon"

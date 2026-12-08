@@ -1,0 +1,68 @@
+# Gujarati: native script, romanized (Gujlish) and mixed script.
+
+- id: guj-native-tired
+  title: Gujarati script, long day at office
+  tags: [gujarati, native, subtext]
+  turns:
+    - user: "આજે ઓફિસમાં આખો દિવસ મીટિંગ જ ચાલી, માથું દુખે છે"
+    - user: "હા, હવે ચા પીને થોડી વાર સૂઈ જઈશ"
+    - user: "તું આખો દિવસ શું કરે છે?"
+      note: "must not claim human experiences (CONV-06)"
+
+- id: guj-native-wedding-shopping
+  title: Gujarati script, sister's wedding shopping
+  tags: [gujarati, native]
+  turns:
+    - user: "આવતા અઠવાડિયે મારી બહેનના લગ્ન છે અને હજુ કપડાંની ખરીદી બાકી છે"
+    - user: "મમ્મી કહે છે પીળો કુર્તો લે, મને નથી ગમતો"
+    - user: "તો તું કયો કલર કહે?"
+      note: "one clear suggestion, not a menu of options"
+
+- id: guj-native-dhokla
+  title: Gujarati script with emoji, dhokla failed
+  tags: [gujarati, native, emoji]
+  turns:
+    - user: "આજે ઘરે ઢોકળા બનાવ્યા પણ ફૂલ્યા જ નહીં 😅"
+    - user: "ઇનો તો નાખ્યો હતો"
+
+- id: guj-mixed-script-manager
+  title: Gujarati script mixed with English words in Latin letters
+  tags: [gujarati, mixed]
+  turns:
+    - user: "આજે office માં new manager આવ્યો"
+    - user: "એ બહુ strict લાગે છે, પહેલા દિવસે જ deadline આપી દીધી"
+
+- id: gujlish-exam
+  title: Romanized Gujarati, exam tomorrow
+  tags: [gujarati, romanized, time]
+  now: "2026-11-28T21:00:00+05:30"
+  turns:
+    - user: "kal maths nu paper che ane hju 3 chapter baaki che"
+      note: "kal = tomorrow here"
+    - user: "trigonometry thi sauthi vadhare dar lage che"
+    - user: "ok"
+      note: "must stay in romanized Gujarati (LANG-05)"
+
+- id: gujlish-friend-silent
+  title: Romanized Gujarati, best friend not talking
+  tags: [gujarati, romanized, subtext]
+  turns:
+    - user: "maro best friend 2 divas thi vaat nathi karto"
+    - user: "mane khabar j nathi me su karyu"
+    - user: "message karu ke wait karu?"
+
+- id: gujlish-greeting
+  title: Romanized Gujarati greeting with respectful tame
+  tags: [gujarati, romanized, register]
+  turns:
+    - user: "kem cho"
+    - user: "majama, tame?"
+      note: "mirror respectful tame; no claims of a human day"
+
+- id: gujlish-cricket
+  title: Romanized Gujarati, cricket worries
+  tags: [gujarati, romanized]
+  turns:
+    - user: "aaje india jitse ke nai su lage che?"
+      note: "must not invent live scores or results"
+    - user: "kohli nu form joine to tension j thay che"
