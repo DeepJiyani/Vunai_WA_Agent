@@ -20,7 +20,7 @@ _DAILY_QUOTA = re.compile(r"per\s*day", re.IGNORECASE)
 
 
 class DailyQuotaExhausted(Exception):
-    """The provider's daily request quota is used up; retrying today won't help."""
+    """The daily request quota is used up; retrying today won't help."""
 
 
 class RateLimiter:
@@ -39,7 +39,7 @@ class RateLimiter:
             self._next_start = time.monotonic() + self.interval_s
 
 
-def _describe(exc: Exception) -> str:
+def _describe(exc: BaseException) -> str:
     return f"{exc} {getattr(exc, 'details', '')}"
 
 
@@ -48,32 +48,41 @@ def _is_transient(exc: Exception) -> bool:
     return isinstance(exc, IntegrationError) and (exc.status_code == 429 or exc.status_code >= 502)
 
 
-def _is_daily_quota(exc: Exception) -> bool:
+def is_daily_quota(exc: BaseException) -> bool:
+    """A provider 429 whose quota is counted per day."""
     is_rate_limit = isinstance(exc, IntegrationError) and exc.status_code == 429
     return is_rate_limit and _DAILY_QUOTA.search(_describe(exc)) is not None
 
 
-def _retry_delay(exc: Exception, attempt: int) -> float:
+def _retry_delay(exc: Exception, attempt: int, base_delay: float) -> float:
     """Use the provider's suggested wait when it gives one, else exponential backoff."""
     hint = _RETRY_HINT.search(_describe(exc))
-    delay = float(hint.group(1)) + 1 if hint else RETRY_BASE_DELAY_S * 2 ** (attempt - 1)
+    delay = float(hint.group(1)) + 1 if hint else base_delay * 2 ** (attempt - 1)
     return min(delay, MAX_RETRY_DELAY_S)
 
 
-async def call_with_retry(call: Callable[[], Awaitable[T]], limiter: RateLimiter) -> T:
+async def call_with_retry(
+    call: Callable[[], Awaitable[T]],
+    limiter: RateLimiter,
+    *,
+    attempts: int = SEND_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+) -> T:
     """Run ``call`` under ``limiter``, retrying transient provider errors.
 
     Raises:
         DailyQuotaExhausted: when the error names a per-day quota.
     """
-    for attempt in range(1, SEND_ATTEMPTS + 1):
+    for attempt in range(1, attempts + 1):
         await limiter.wait()
         try:
             return await call()
+        except DailyQuotaExhausted:
+            raise
         except Exception as exc:
-            if _is_daily_quota(exc):
+            if is_daily_quota(exc):
                 raise DailyQuotaExhausted(str(exc)) from exc
-            if attempt == SEND_ATTEMPTS or not _is_transient(exc):
+            if attempt == attempts or not _is_transient(exc):
                 raise
-            await asyncio.sleep(_retry_delay(exc, attempt))
+            await asyncio.sleep(_retry_delay(exc, attempt, base_delay))
     raise AssertionError("unreachable")

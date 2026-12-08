@@ -2,8 +2,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from app.bot.chat_session import ChatSession, create_session
+from app.integrations.llm_limiter import LimitedClient, LlmLimiter
 from app.integrations.throttle import DailyQuotaExhausted, RateLimiter, call_with_retry
 from evals.checks import CheckResult, TurnContext, has_emoji, run_checks
 from evals.judge import JudgeVerdict, judge_transcript
@@ -94,20 +96,34 @@ async def run_scenario(
     return run
 
 
+def _eval_session(
+    provider: str, model: str | None, shared: LlmLimiter | None, **kwargs: Any
+) -> ChatSession:
+    """A session whose calls, with ``shared``, go through the shared limiter as evals."""
+    session = create_session(provider, model, **kwargs)
+    if shared:
+        session.client = LimitedClient(session.client, shared, purpose="eval")
+    return session
+
+
 async def run_provider(
     provider: str,
     scenarios: list[Scenario],
     model: str | None = None,
     limiter: RateLimiter | None = None,
     on_run: Callable[[ScenarioRun], None] | None = None,
+    shared: LlmLimiter | None = None,
 ) -> bool:
     """Run ``scenarios`` one after another, reporting each finished run to ``on_run``.
+
+    With ``shared``, every call also takes a slot from the shared limiter, which keeps
+    evals to their share of the model's limits so chat always has calls left.
 
     Returns:
         False if the daily quota ran out before every scenario was played.
     """
     for scenario in scenarios:
-        session = create_session(provider, model, clock=lambda now=scenario.now: now)
+        session = _eval_session(provider, model, shared, clock=lambda now=scenario.now: now)
         try:
             run = await run_scenario(session, scenario, limiter)
         except DailyQuotaExhausted as exc:
@@ -138,6 +154,7 @@ async def judge_runs(
     judge_model: str | None = None,
     limiter: RateLimiter | None = None,
     on_verdict: Callable[[], None] | None = None,
+    shared: LlmLimiter | None = None,
 ) -> bool:
     """Attach an LLM-judge verdict to every run that doesn't have a good one yet.
 
@@ -148,7 +165,7 @@ async def judge_runs(
         False if the judge's daily quota ran out.
     """
     limiter = limiter or RateLimiter()
-    session = create_session(judge_provider, judge_model)
+    session = _eval_session(judge_provider, judge_model, shared)
     label = f"{judge_provider}/{session.bundle.settings.model}"
     # Deterministic and with room for the JSON verdict, unlike the chat settings.
     options = replace(

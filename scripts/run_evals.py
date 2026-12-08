@@ -8,18 +8,29 @@ Usage:
     python -m scripts.run_evals --resume evals/results/20261130-101500
     python -m scripts.run_evals --providers claude openai --rpm 0  # when those keys exist
 
-Calls are paced to --rpm (free-tier limits). Results are saved after every
-conversation; if the daily quota runs out, continue later with --resume.
+Calls are paced to --rpm (free-tier limits). When DATABASE_URL is set, every call
+also goes through the shared limiter as an "eval" call: evals may use at most 70% of
+a model's daily calls and leave 2 calls a minute free, so the chat always has calls
+left. Results are saved after every conversation; if the daily quota (or the evals'
+share of it) runs out, continue later with --resume.
 """
 
 import argparse
 import asyncio
+import contextlib
 import sys
+from collections.abc import AsyncGenerator
 from datetime import datetime
 from pathlib import Path
 
+import asyncpg
+
 from app.bot.prompt_loader import SUPPORTED_PROVIDERS, load_prompt
+from app.core.config import get_settings
 from app.core.exceptions import AppException
+from app.db.migrate import MigrationError, assert_schema_current
+from app.db.pool import create_pool
+from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.throttle import RateLimiter
 from evals.report import load_results, write_results
 from evals.runner import ScenarioRun, judge_label, judge_runs, run_provider
@@ -47,8 +58,40 @@ def _is_done(run: ScenarioRun | None, model: str, prompt_version: str) -> bool:
     )
 
 
+@contextlib.asynccontextmanager
+async def _shared_limiter() -> AsyncGenerator[LlmLimiter | None]:
+    """The shared limiter when DATABASE_URL is set, else None (only --rpm paces calls)."""
+    settings = get_settings()
+    if not settings.DATABASE_URL:
+        print("DATABASE_URL is not set: calls are paced by --rpm only.", flush=True)
+        yield None
+        return
+    try:
+        pool = await create_pool(settings.DATABASE_URL, app_name="wa_agent_evals", max_size=2)
+    except (OSError, asyncpg.PostgresError) as exc:
+        sys.exit(f"error: the database is not reachable ({exc}). Start it, or unset DATABASE_URL.")
+    try:
+        async with pool.acquire() as conn:
+            await assert_schema_current(conn)
+    except MigrationError as exc:
+        await pool.close()
+        sys.exit(f"error: {exc}")
+    print("Calls go through the shared limiter (eval share).", flush=True)
+    try:
+        yield LlmLimiter(pool, settings.LLM_LIMITS)
+    finally:
+        await pool.close()
+
+
 async def _run(args: argparse.Namespace, scenarios: list[Scenario], out_dir: Path) -> bool:
     """Play pending scenarios, then judge. Returns False if a daily quota ran out."""
+    async with _shared_limiter() as shared:
+        return await _run_with(args, scenarios, out_dir, shared)
+
+
+async def _run_with(
+    args: argparse.Namespace, scenarios: list[Scenario], out_dir: Path, shared: LlmLimiter | None
+) -> bool:
     label = judge_label(args.judge, args.judge_model) if args.judge else None
     # Keyed so that a re-run of a scenario replaces its earlier, incomplete result.
     runs = {(r.provider, r.scenario.id): r for r in load_results(out_dir, scenarios)}
@@ -70,13 +113,13 @@ async def _run(args: argparse.Namespace, scenarios: list[Scenario], out_dir: Pat
         ]
         print(f"Running {len(pending)} of {len(scenarios)} scenarios on {provider}...", flush=True)
         limiter = RateLimiter(args.rpm)
-        finished &= await run_provider(provider, pending, args.model, limiter, record)
+        finished &= await run_provider(provider, pending, args.model, limiter, record, shared)
 
     if args.judge:
         print(f"Judging with {label}...", flush=True)
         limiter = RateLimiter(args.rpm)
         finished &= await judge_runs(
-            list(runs.values()), args.judge, args.judge_model, limiter, save
+            list(runs.values()), args.judge, args.judge_model, limiter, save, shared
         )
     save()
     return finished
