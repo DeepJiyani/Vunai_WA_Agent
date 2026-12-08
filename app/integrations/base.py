@@ -38,7 +38,8 @@ class AIGenerationResult:
         return None
 
 
-AnswerProblem = Literal["blocked", "cut_off", "empty"]
+# "wrong_script" is found after the call, by the reply code (app/bot/reply.py).
+AnswerProblem = Literal["blocked", "cut_off", "empty", "wrong_script"]
 
 
 # Usage names: tokens in the prompt (cached ones included), in the reply, spent on

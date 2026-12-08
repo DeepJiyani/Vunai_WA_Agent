@@ -37,6 +37,19 @@ def test_romanized_reply_in_native_script_fails_lang03() -> None:
     assert "LANG-03" in _failed_rules("કાલે પેપર છે તો આજે આરામથી વાંચ")
 
 
+def test_urdu_script_reply_is_named_in_the_failure() -> None:
+    ctx = TurnContext(
+        turn=Turn(user="x", allowed_scripts=("devanagari",), short_message=False),
+        reply="آج آرام کر لو، کل دیکھیں گے۔",
+        previous_replies=(),
+        user_used_emoji=False,
+        max_chars=450,
+    )
+    script_check = next(c for c in run_checks(ctx) if c.name == "script_match")
+    assert not script_check.passed
+    assert "arabic 100%" in script_check.detail
+
+
 def test_short_message_flip_fails_lang05() -> None:
     assert "LANG-05" in _failed_rules("Sure, let me know!", allowed=("gujarati",), short=True)
 

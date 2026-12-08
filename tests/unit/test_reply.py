@@ -44,6 +44,24 @@ async def test_a_normal_reply_is_cleaned_and_described() -> None:
     assert call.options.model == "m"
 
 
+async def test_a_reply_in_urdu_script_to_a_hindi_message_is_refused() -> None:
+    history = [ChatMessage(role="user", content="आज बहुत थक गया यार")]
+    client = FakeClient(["آج آرام کر لو، کل دیکھیں گے۔"])
+    with pytest.raises(ReplyFailure) as failure:
+        await generate_reply(client, load_prompt("gemini", "m"), history, now=NOW, turn_hint="H")
+    assert failure.value.kind == "wrong_script"
+    assert failure.value.status_code == 502  # retried like any unusable reply
+
+
+async def test_a_reply_in_urdu_script_is_sent_to_a_user_who_writes_urdu() -> None:
+    history = [ChatMessage(role="user", content="آج بہت تھک گیا ہوں")]
+    client = FakeClient(["آج آرام کر لو، کل دیکھیں گے۔"])
+    reply = await generate_reply(
+        client, load_prompt("gemini", "m"), history, now=NOW, turn_hint="H"
+    )
+    assert reply.text.startswith("آج")
+
+
 @pytest.mark.parametrize(
     ("answer", "kind"),
     [

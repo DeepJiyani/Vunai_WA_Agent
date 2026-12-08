@@ -2,7 +2,12 @@
 
 import pytest
 
-from app.bot.language import build_language_hint, detect_script, script_shares
+from app.bot.language import (
+    build_language_hint,
+    detect_script,
+    is_unexpected_arabic,
+    script_shares,
+)
 from app.bot.refusal import DECLINED_PLACEHOLDER
 from app.bot.turn_hint import PREFERENCE_HINT, QUESTION_HINT, build_turn_hint
 from app.integrations.base import ChatMessage
@@ -18,6 +23,9 @@ from app.integrations.base import ChatMessage
         ("hmm", "latin", False),
         ("👍", "none", False),
         ("આજે office માં new manager આવ્યો", "mixed", True),
+        ("آج بہت تھک گیا ہوں", "arabic", True),  # Urdu
+        ("مرحبا كيف حالك", "arabic", True),  # Arabic
+        ("आज بہت थक गया ہوں", "mixed", True),
     ],
 )
 def test_detect_script(text: str, script: str, confident: bool) -> None:
@@ -92,3 +100,26 @@ def test_turn_hint_ignores_the_declined_message_placeholder() -> None:
         ("assistant", "એ હું શેર ન કરી શકું."),
     )
     assert "Gujarati script" in build_turn_hint(history, "કેમ?")
+
+
+def test_hint_for_arabic_script_mirrors_it() -> None:
+    hint = build_language_hint(["آج بہت تھک گیا ہوں"])
+    assert "Arabic script" in hint
+    assert "same script" in hint
+
+
+URDU_REPLY = "آج آرام کر لو، کل دیکھیں گے۔"
+
+
+def test_urdu_reply_to_a_hindi_message_is_unexpected() -> None:
+    assert is_unexpected_arabic(URDU_REPLY, ["आज बहुत थक गया", "ok"])
+
+
+def test_urdu_reply_is_fine_for_a_user_who_wrote_urdu() -> None:
+    assert not is_unexpected_arabic(URDU_REPLY, ["kem cho", "آج بہت تھک گیا ہوں"])
+
+
+def test_replies_in_other_scripts_are_never_unexpected_arabic() -> None:
+    assert not is_unexpected_arabic("आज आराम कर लो।", ["आज बहुत थक गया"])
+    assert not is_unexpected_arabic("Aaram kar le aaje.", ["thaki gayo"])
+    assert not is_unexpected_arabic("👍", ["ok"])

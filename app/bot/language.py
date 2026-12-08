@@ -9,17 +9,26 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-Script = Literal["gujarati", "devanagari", "latin", "mixed", "none"]
+Script = Literal["gujarati", "devanagari", "arabic", "latin", "mixed", "none"]
 
 # Messages with fewer letters than this ("ok", "hmm", "haa", emoji only) are
 # too short to signal a language switch.
 MIN_CONFIDENT_LETTERS = 4
 # A second script counts as "mixed" when it makes up at least this share of letters.
 MIXED_SHARE = 0.2
+# Arabic script (Urdu, Arabic, Persian): the main blocks, then the presentation forms.
+_ARABIC_RANGES = (
+    (0x0600, 0x06FF),
+    (0x0750, 0x077F),
+    (0x08A0, 0x08FF),
+    (0xFB50, 0xFDFF),
+    (0xFE70, 0xFEFF),
+)
 
 _SCRIPT_LABELS: dict[Script, str] = {
     "gujarati": "Gujarati script",
     "devanagari": "Devanagari script (usually Hindi)",
+    "arabic": "Arabic script (usually Urdu)",
     "latin": "English letters",
     "mixed": "a mix of scripts",
     "none": "emoji or symbols only",
@@ -42,6 +51,8 @@ def _char_script(char: str) -> Script | None:
         return "gujarati"
     if 0x0900 <= code <= 0x097F:
         return "devanagari"
+    if char.isalpha() and any(low <= code <= high for low, high in _ARABIC_RANGES):
+        return "arabic"
     if char.isascii() and char.isalpha():
         return "latin"
     return None
@@ -90,6 +101,11 @@ def _confident_hint(info: ScriptInfo) -> str:
             "The user's latest message is in Devanagari script (usually Hindi). "
             "Reply in Devanagari script, in the same language."
         )
+    if info.script == "arabic":
+        return (
+            "The user's latest message is in Arabic script (usually Urdu). "
+            "Reply in the same script and language."
+        )
     if info.script == "mixed":
         labels = " and ".join(_SCRIPT_LABELS[s] for s in info.scripts_present)
         return f"The user's latest message mixes {labels}. Mirror the same mix naturally."
@@ -127,3 +143,14 @@ def build_language_hint(user_messages: Iterable[str]) -> str:
             "same language and script as that message (if it was English, reply in English)."
         )
     return hint
+
+
+def is_unexpected_arabic(reply: str, user_messages: Iterable[str]) -> bool:
+    """Whether ``reply`` is in Arabic script although the user never wrote in it.
+
+    Small models sometimes answer Hindi in Urdu script. For these users a wrong
+    script is the worst language error, so such a reply must not be sent.
+    """
+    if script_shares(reply).get("arabic", 0.0) < MIXED_SHARE:
+        return False
+    return not any("arabic" in script_shares(text) for text in user_messages)

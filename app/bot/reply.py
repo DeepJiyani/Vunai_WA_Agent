@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from app.bot.cleanup import clean_reply
+from app.bot.language import is_unexpected_arabic
 from app.bot.prompt_loader import PromptBundle
 from app.core.exceptions import IntegrationError
 from app.integrations.base import (
@@ -66,8 +67,8 @@ async def generate_reply(
         turn_hint: This turn's notes (``build_turn_hint`` plus any extras).
 
     Raises:
-        ReplyFailure: a safety filter blocked it, it was cut off, or nothing was
-            left after clean-up.
+        ReplyFailure: a safety filter blocked it, it was cut off, nothing was left
+            after clean-up, or it is in a script the user never used.
         IntegrationError: the call itself failed.
     """
     started = time.perf_counter()
@@ -80,6 +81,10 @@ async def generate_reply(
 
     text = clean_reply(result.text)
     problem = result.problem or (None if text else "empty")  # e.g. nothing but markdown
+    if problem is None and is_unexpected_arabic(
+        text, (m.content for m in history if m.role == "user")
+    ):
+        problem = "wrong_script"
     if problem:
         raise ReplyFailure(problem, result)
     return BotReply(
