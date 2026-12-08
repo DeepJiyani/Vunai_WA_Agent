@@ -61,8 +61,13 @@ async def insert_reply(conn: Connection, *, user_id: int, text: str) -> int:
     return cast(int, message_id)
 
 
-async def recent_history(conn: Connection, user_id: int, *, limit: int) -> list[HistoryMessage]:
-    """The user's latest ``limit`` messages, oldest first.
+async def recent_history(
+    conn: Connection, user_id: int, *, limit: int, up_to_id: int | None = None
+) -> list[HistoryMessage]:
+    """The latest ``limit`` messages, oldest first; none of the user's after ``up_to_id``.
+
+    A turn passes its newest message as ``up_to_id``: what the user wrote after the
+    turn began belongs to the next turn.
 
     Our replies that never reached the user (failed, held, unknown, or not sent yet)
     are left out, so the model does not think it said them.
@@ -73,6 +78,7 @@ async def recent_history(conn: Connection, user_id: int, *, limit: int) -> list[
             SELECT m.id, m.role, m.type, m.text, m.reply_to_wa_id, m.sent_at, m.created_at
             FROM messages m
             WHERE m.user_id = $1
+              AND ($3::bigint IS NULL OR m.id <= $3 OR m.role = 'assistant')
               AND (m.role = 'user' OR EXISTS (
                     SELECT 1 FROM outbound_messages o
                     WHERE o.message_id = m.id AND o.status IN ('sent', 'delivered', 'read')))
@@ -83,6 +89,7 @@ async def recent_history(conn: Connection, user_id: int, *, limit: int) -> list[
         """,
         user_id,
         limit,
+        up_to_id,
     )
     return [
         HistoryMessage(
@@ -96,6 +103,32 @@ async def recent_history(conn: Connection, user_id: int, *, limit: int) -> list[
         )
         for r in rows
     ]
+
+
+@dataclass(frozen=True)
+class Inbound:
+    """A user's message as a turn needs it."""
+
+    id: int
+    wa_message_id: str
+    type: str
+    text: str | None
+    reply_to_wa_id: str | None
+    sent_at: datetime
+
+
+async def by_ids(conn: Connection, message_ids: list[int]) -> list[Inbound]:
+    """The user's messages with these IDs, oldest first."""
+    rows = await conn.fetch(
+        """
+        SELECT id, wa_message_id, type, text, reply_to_wa_id, sent_at
+        FROM messages
+        WHERE id = ANY($1::bigint[]) AND role = 'user'
+        ORDER BY id
+        """,
+        message_ids,
+    )
+    return [Inbound(**dict(r)) for r in rows]
 
 
 async def quoted_text(conn: Connection, user_id: int, wa_message_id: str) -> str | None:

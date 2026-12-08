@@ -1,0 +1,213 @@
+"""One turn for one user: answer their unhandled messages with exactly one reply.
+
+The worker holds the user's lock (``claim``) for the whole turn. Everything written
+for the user goes through a fenced transaction, so a worker that lost the lock stops
+without leaving anything behind. The reply is saved as a draft, together with marking
+exactly the loaded events as handled, before anything is sent.
+"""
+
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+
+import asyncpg
+
+from app.bot import context
+from app.bot.prompt_loader import PromptBundle
+from app.bot.reply import generate_reply
+from app.core import crash_points
+from app.core.exceptions import AppException
+from app.core.logging import get_logger
+from app.db.repos import conversations, events, messages, outbound, users
+from app.db.repos.conversations import Claim
+from app.db.repos.messages import Inbound
+from app.db.repos.outbound import Kind
+from app.db.repos.users import User
+from app.integrations.base import BaseAIClient
+from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_day
+from app.integrations.throttle import DailyQuotaExhausted
+from app.integrations.whatsapp_client import SendOutcome
+from app.messaging import fallbacks
+from app.messaging.outbound import Outbox
+from app.worker import model_call
+
+logger = get_logger("worker.turn")
+
+MAX_EVENTS = 20  # handled in one turn; the rest wait for the next
+MAX_EVENT_ATTEMPTS = 3  # turns that may start on an event before it gets the fallback
+
+
+class WhatsApp(Protocol):
+    async def send_text(self, to: str, body: str, *, ref: str | None = None) -> SendOutcome: ...
+
+    async def mark_read(self, wa_message_id: str, *, typing: bool = True) -> bool: ...
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class TurnDeps:
+    """What a turn needs, built once by the worker."""
+
+    pool: asyncpg.Pool
+    whatsapp: WhatsApp
+    model: BaseAIClient
+    limiter: LlmLimiter
+    bundle: PromptBundle
+    context_messages: int
+    late_reply_minutes: int
+    doubt_grace_seconds: int
+    now: Callable[[], datetime] = _utc_now
+
+
+async def run_turn(deps: TurnDeps, claim: Claim) -> float:
+    """Do everything that is due for the claimed user.
+
+    Returns the seconds the user should be left alone afterwards: more than 0 only
+    while a reply is waiting to be sent again, because new messages queue behind it.
+
+    Raises:
+        LockLost: another worker took over; nothing was left half-done.
+    """
+    started = time.monotonic()
+    async with deps.pool.acquire() as conn:
+        user = await users.get(conn, claim.user_id)
+    if user is None:  # deleted since the claim
+        return 0
+    outbox = Outbox(deps.pool, deps.whatsapp, claim, user.phone, deps.doubt_grace_seconds)
+
+    # Replies come first: finish what earlier turns started. If the user wrote again,
+    # replies held for the closed 24-hour window may go out now, before the new one.
+    async with conversations.fenced(deps.pool, claim) as (conn, _):
+        waiting = await events.pending(conn, user.id, limit=MAX_EVENTS)
+        if user.status not in users.SERVED_STATUSES:  # blocked since their message came
+            await events.mark_processed(
+                conn, user.id, [e.id for e in waiting], error="user is not served"
+            )
+            await outbound.cancel_open(conn, user.id)
+            return 0
+        if any(e.kind == "message" for e in waiting):
+            await outbound.release_held(conn, user.id)
+    await outbox.send_due()
+
+    async with conversations.fenced(deps.pool, claim) as (conn, _):
+        wait = await outbound.seconds_until_retry(conn, user.id)
+        if wait > 0:
+            return wait  # WhatsApp cannot be reached right now: answers stay in order
+        batch = await events.pending(conn, user.id, limit=MAX_EVENTS)
+        if not batch:
+            return 0  # only replies were due: no model call, no "read" mark
+        event_ids = [e.id for e in batch]
+        await events.count_attempt(conn, event_ids)
+        inbound = await messages.by_ids(conn, [e.message_id for e in batch if e.message_id])
+
+    chat = [m for m in inbound if m.type not in context.SILENT_TYPES]
+    if not chat:  # only reactions and the like: nothing to answer
+        await _commit(deps, claim, event_ids, body=None)
+        return 0
+
+    typed = "\n".join(m.text for m in chat if m.text)
+    language = fallbacks.language_for(user.language, typed)
+    error: str | None = None
+    kind: Kind = "fallback"
+    if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
+        # Turns on these messages keep dying: stop trying, so they cannot use up the quota.
+        error = f"gave up after {MAX_EVENT_ATTEMPTS} attempts"
+        logger.error("User %s: events %s %s", user.id, event_ids, error)
+        body = fallbacks.fallback_text("model_failure", language)
+    elif not typed:
+        await deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=False)
+        body = fallbacks.fallback_text("text_only", language)
+    else:
+        # The read mark and "typing" go out while the model works, not before it.
+        read = asyncio.ensure_future(deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=True))
+        try:
+            body, kind = await _model_reply(deps, user, chat, typed, language)
+            await read
+        finally:
+            read.cancel()  # only matters if the turn was stopped meanwhile
+        crash_points.reached("after_llm")
+
+    draft_id = await _commit(deps, claim, event_ids, body=body, kind=kind, error=error)
+    crash_points.reached("after_draft")
+    status = await outbox.send(draft_id) if draft_id is not None else "none"
+    logger.info(
+        "User %s: %s to %s message(s), %s, %.1f s",
+        user.id,
+        kind,
+        len(chat),
+        status,
+        time.monotonic() - started,
+    )
+    return 0
+
+
+async def _model_reply(
+    deps: TurnDeps, user: User, chat: list[Inbound], typed: str, language: users.Language
+) -> tuple[str, Kind]:
+    """The model's reply, or a fixed text if it cannot give one."""
+    latest = chat[-1]
+    async with deps.pool.acquire() as conn:
+        rows = await messages.recent_history(
+            conn, user.id, limit=deps.context_messages, up_to_id=latest.id
+        )
+        quoted = None
+        if latest.reply_to_wa_id:
+            quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
+    history = context.build_history(rows, answering={m.id for m in chat})
+    now = deps.now()
+    notes = context.turn_notes(
+        history,
+        typed,
+        [
+            context.delay_note(now, latest.sent_at, deps.late_reply_minutes),
+            context.quoted_note(quoted) if quoted else None,
+        ],
+    )
+    client = model_call.chat_client(deps.model, deps.limiter, user.id)
+    try:
+        reply = await model_call.reply_with_retries(
+            lambda: generate_reply(client, deps.bundle, history, now=now, turn_hint=notes)
+        )
+    except DailyQuotaExhausted as exc:
+        resets_at = exc.resets_at if isinstance(exc, DailyLimitReached) else quota_day(now)[1]
+        logger.warning("User %s: the model's calls for today are used up", user.id)
+        time = fallbacks.clock_time(resets_at, user.timezone)
+        return fallbacks.fallback_text("daily_limit", language, time=time), "fallback"
+    except AppException as exc:
+        logger.error("User %s: no reply from the model (%s)", user.id, exc.error_code)
+        return fallbacks.fallback_text("model_failure", language), "fallback"
+    return reply.text, "reply"
+
+
+async def _commit(
+    deps: TurnDeps,
+    claim: Claim,
+    event_ids: list[int],
+    *,
+    body: str | None,
+    kind: Kind = "reply",
+    error: str | None = None,
+) -> int | None:
+    """Fenced: save the reply as a draft and mark exactly these events handled."""
+    async with conversations.fenced(deps.pool, claim) as (conn, _):
+        draft_id = None
+        if body is not None:
+            # Fixed texts are not part of the chat history the model sees.
+            message_id = None
+            if kind == "reply":
+                message_id = await messages.insert_reply(conn, user_id=claim.user_id, text=body)
+            draft_id = await outbound.create_draft(
+                conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id
+            )
+        handled = await events.mark_processed(conn, claim.user_id, event_ids, error=error)
+        if handled != len(event_ids):
+            raise RuntimeError(
+                f"user {claim.user_id}: {handled} of {len(event_ids)} events were still open"
+            )
+        return draft_id
