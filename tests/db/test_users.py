@@ -4,7 +4,7 @@ import asyncpg
 import pytest
 
 from app.db.repos import users
-from tests.db.helpers import value
+from tests.db.helpers import add_bsuid_user, value
 
 
 async def conversation_count(db: asyncpg.Connection, user_id: int) -> int:
@@ -12,51 +12,38 @@ async def conversation_count(db: asyncpg.Connection, user_id: int) -> int:
 
 
 async def test_every_user_gets_a_conversations_row(db: asyncpg.Connection) -> None:
-    created = await users.create(db, wa_user_id=None, phone="15550000001")
     invited = await users.invite(db, phone="15550000002")
-    assert created is not None
-    assert await conversation_count(db, created.id) == 1
+    by_bsuid = await add_bsuid_user(db, "IN.9")
     assert await conversation_count(db, invited.id) == 1
-    orphans = await db.fetchval(
-        "SELECT count(*) FROM users u WHERE NOT EXISTS "
-        "(SELECT 1 FROM conversations c WHERE c.user_id = u.id)"
-    )
-    assert orphans == 0
+    assert await conversation_count(db, by_bsuid) == 1
 
 
 async def test_a_user_needs_a_phone_or_a_bsuid(db: asyncpg.Connection) -> None:
     with pytest.raises(asyncpg.CheckViolationError):
-        await users.create(db, wa_user_id=None, phone=None)
-
-
-async def test_create_returns_none_when_the_user_already_exists(db: asyncpg.Connection) -> None:
-    await users.create(db, wa_user_id=None, phone="15550000001")
-    assert await users.create(db, wa_user_id=None, phone="15550000001") is None
+        await db.execute("INSERT INTO users (status) VALUES ('invited')")
 
 
 async def test_find_prefers_the_bsuid_match(db: asyncpg.Connection) -> None:
-    by_phone = await users.create(db, wa_user_id=None, phone="15550000001")
-    by_bsuid = await users.create(db, wa_user_id="IN.123", phone=None)
-    assert by_phone is not None and by_bsuid is not None
+    by_phone = await users.invite(db, phone="15550000001")
+    by_bsuid = await add_bsuid_user(db, "IN.123")
     found = await users.find(db, wa_user_id="IN.123", phone="15550000001")
-    assert found is not None and found.id == by_bsuid.id
+    assert found is not None and found.id == by_bsuid
     found = await users.find(db, wa_user_id=None, phone="15550000001")
     assert found is not None and found.id == by_phone.id
     assert await users.find(db, wa_user_id=None, phone=None) is None
 
 
 async def test_fill_identity_never_takes_an_owned_value(db: asyncpg.Connection) -> None:
-    owner = await users.create(db, wa_user_id="IN.1", phone=None)
-    other = await users.create(db, wa_user_id=None, phone="15550000001")
-    assert owner is not None and other is not None
+    owner = await add_bsuid_user(db, "IN.1")
+    other = await users.invite(db, phone="15550000001")
     await users.fill_identity(db, other.id, wa_user_id="IN.1", phone="15559999999")
     after = await users.get(db, other.id)
     assert after is not None
     assert after.wa_user_id is None  # IN.1 belongs to another user
     assert after.phone == "15550000001"  # an existing phone is never replaced
 
-    await users.fill_identity(db, owner.id, wa_user_id=None, phone="15552222222")
-    filled = await users.get(db, owner.id)
+    await users.fill_identity(db, owner, wa_user_id=None, phone="15552222222")
+    filled = await users.get(db, owner)
     assert filled is not None and filled.phone == "15552222222"
 
 
@@ -74,9 +61,8 @@ async def test_inviting_keeps_an_active_user_active(db: asyncpg.Connection) -> N
     assert again.status == "active" and again.language == "hi"
 
 
-async def test_inviting_an_unknown_or_blocked_number(db: asyncpg.Connection) -> None:
-    await users.create(db, wa_user_id=None, phone="15550000001")
-    assert (await users.invite(db, phone="15550000001")).status == "invited"
+async def test_inviting_a_blocked_number_again(db: asyncpg.Connection) -> None:
+    await users.invite(db, phone="15550000001")
     await users.set_status(db, phone="15550000001", status="blocked")
     assert (await users.invite(db, phone="15550000001")).status == "invited"
 
@@ -85,22 +71,6 @@ async def test_deleting_a_user_deletes_their_conversation(db: asyncpg.Connection
     user = await users.invite(db, phone="15550000001")
     await db.execute("DELETE FROM users WHERE id = $1", user.id)
     assert await conversation_count(db, user.id) == 0
-
-
-async def test_silent_unknown_users_are_deleted(db: asyncpg.Connection) -> None:
-    old = await users.create(db, wa_user_id=None, phone="15550000001")
-    new = await users.create(db, wa_user_id=None, phone="15550000002")
-    invited = await users.invite(db, phone="15550000003")
-    assert old is not None and new is not None
-    await db.execute(
-        "UPDATE conversations SET last_user_message_at = now() - interval '40 days' "
-        "WHERE user_id = ANY($1::bigint[])",
-        [old.id, invited.id],
-    )
-    assert await users.delete_silent_unknown(db, days=30) == 1
-    assert await users.get(db, old.id) is None
-    assert await users.get(db, new.id) is not None
-    assert await users.get(db, invited.id) is not None
 
 
 async def test_list_all_includes_last_message_time(db: asyncpg.Connection) -> None:

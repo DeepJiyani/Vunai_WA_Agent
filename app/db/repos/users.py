@@ -12,10 +12,14 @@ import asyncpg
 
 from app.db.pool import Connection
 
+# "unknown" is allowed by the table but no longer used: only invited numbers get a row.
 UserStatus = Literal["unknown", "invited", "active", "blocked"]
 Language = Literal["gu", "hi", "en"]
 
 _COLUMNS = "id, phone, wa_user_id, status, display_name, language, timezone"
+
+# Only these people are served. Everyone else is ignored completely.
+SERVED_STATUSES = ("invited", "active")
 
 
 @dataclass(frozen=True)
@@ -64,30 +68,6 @@ async def find(conn: Connection, *, wa_user_id: str | None, phone: str | None) -
         """,
         wa_user_id,
         phone,
-    )
-    return _user(row) if row else None
-
-
-async def create(
-    conn: Connection,
-    *,
-    wa_user_id: str | None,
-    phone: str | None,
-    status: UserStatus = "unknown",
-    display_name: str | None = None,
-) -> User | None:
-    """Insert a user; None if another transaction created them first (look again)."""
-    row = await conn.fetchrow(
-        f"""
-        INSERT INTO users (wa_user_id, phone, status, display_name)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT DO NOTHING
-        RETURNING {_COLUMNS}
-        """,
-        wa_user_id,
-        phone,
-        status,
-        display_name,
     )
     return _user(row) if row else None
 
@@ -173,17 +153,3 @@ async def list_all(conn: Connection) -> list[UserSummary]:
         """
     )
     return [UserSummary(_user(r), r["created_at"], r["last_user_message_at"]) for r in rows]
-
-
-async def delete_silent_unknown(conn: Connection, *, days: int) -> int:
-    """Delete unknown users who have not written for ``days``; returns how many."""
-    result = await conn.execute(
-        """
-        DELETE FROM users u
-        USING conversations c
-        WHERE c.user_id = u.id AND u.status = 'unknown'
-          AND COALESCE(c.last_user_message_at, u.created_at) < now() - make_interval(days => $1)
-        """,
-        days,
-    )
-    return int(result.split()[-1])

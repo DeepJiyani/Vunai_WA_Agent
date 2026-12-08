@@ -649,9 +649,14 @@ Each step ends with `check.ps1` green and is one commit, made when you ask.
 
 **Decided**
 - **D1 (8 Dec):** the language evals at the baseline and at the gate use the rule checks only, without the LLM judge. Phase 1 does not change the prompt. The main plan (section 6) says "with the LLM judge at every gate", so this is a minor change, recorded in the phase report.
+- **D2 (8 Dec, after steps 1 to 7): only invited numbers are served.** A message from a number that was never invited, or that is blocked, is ignored completely: nothing is stored, nothing is logged about it, no "read" mark, no typing indicator and no reply, not even the "private test" notice. People chat by hand on the same WhatsApp number, and the bot must not touch those chats. This replaces the parts of sections 3.3, 3.4, 3.6 and 3.8 that describe unknown numbers and the notice:
+  - No `users` row is created from a webhook. Only `add_user.py` creates users, so the `unknown` status, the `unknown_contact` event, the `private_test` text and the `notice` kind are not used. The migration already ran, so its columns stay.
+  - Housekeeping has no unknown users to delete.
+  - Tests D10 and D11 check that an uninvited or blocked number leaves no rows at all.
+  - **Gate G4 becomes:** messages from an uninvited number get no reply, no "read" mark and no model call, and nothing about them is stored.
 - **Recommended in this plan; your approval of the plan confirms them:**
   - The model comes from `AGENT_MODEL` only.
-  - Unknown numbers get a `users` row with status `unknown`. This is a fourth status beside invited, active and blocked. No text is stored for them.
+  - Unknown numbers get a `users` row with status `unknown`. *(Replaced by D2.)*
   - `llm_calls` keeps its counters when a user is deleted (`SET NULL`, allow-listed).
   - Doubtful sends are followed up by the claim query instead of a job.
   - The admin send route goes through the worker.

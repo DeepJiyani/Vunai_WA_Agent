@@ -11,7 +11,7 @@ from httpx import AsyncClient
 
 from app.db.repos import users
 from scripts import _webhooks as wh
-from tests.db.helpers import row, value
+from tests.db.helpers import add_bsuid_user, row, value
 
 URL = "/api/v1/whatsapp/webhook"
 SECRET = "test_app_secret_abc123"  # mock_settings.WHATSAPP_APP_SECRET
@@ -36,7 +36,7 @@ async def test_active_users_message_is_saved_with_an_inbox_event(
     await users.activate_if_invited(db, user.id)
     item = wh.message_item(text="kem cho", reply_to="wamid.Q1")
     data = await post(db_client, wh.messages_body(item))
-    assert data == {"status": "received", "messages": 1, "saved": 1, "statuses": 0}
+    assert data == {"status": "received", "messages": 1, "saved": 1, "ignored": 0, "statuses": 0}
 
     record = await row(db, "SELECT * FROM messages WHERE wa_message_id = $1", item["id"])
     assert record["user_id"] == user.id and record["role"] == "user"
@@ -70,46 +70,43 @@ async def test_invited_user_becomes_active_with_the_first_message(
     assert await count(db, "events WHERE kind = 'message'") == 1
 
 
-async def test_unknown_number_keeps_no_text_and_gets_a_notice_event(
-    db_client: AsyncClient, db: asyncpg.Connection
+async def test_a_number_that_was_never_invited_leaves_no_trace(
+    db_client: AsyncClient, db: asyncpg.Connection, caplog: pytest.LogCaptureFixture
 ) -> None:
-    await post(db_client, wh.messages_body(wh.message_item(text="કેમ છો, આ શું છે?")))
-    user = await users.find(db, wa_user_id=None, phone=wh.TEST_PHONE)
-    assert user is not None and user.status == "unknown"
-    record = await row(db, "SELECT text, payload FROM messages WHERE user_id = $1", user.id)
-    assert record["text"] is None and record["payload"] is None
-    event = await row(db, "SELECT kind, payload FROM events WHERE user_id = $1", user.id)
-    assert event["kind"] == "unknown_contact"
-    assert event["payload"] == {"script": "gujarati"}
+    item = wh.message_item(text="કેમ છો, આ શું છે?")
+    with caplog.at_level(logging.DEBUG):
+        data = await post(db_client, wh.messages_body(item))
+    assert data == {"status": "received", "messages": 1, "saved": 0, "ignored": 1, "statuses": 0}
+    for table in ("users", "messages", "events", "outbound_messages"):
+        assert await count(db, table) == 0
+    assert item["id"] not in caplog.text and wh.TEST_PHONE[-4:] not in caplog.text
 
 
-async def test_blocked_user_gets_no_event_and_no_text(
-    db_client: AsyncClient, db: asyncpg.Connection
-) -> None:
-    user = await users.invite(db, phone=wh.TEST_PHONE)
+async def test_a_blocked_user_is_ignored(db_client: AsyncClient, db: asyncpg.Connection) -> None:
+    await users.invite(db, phone=wh.TEST_PHONE)
     await users.set_status(db, phone=wh.TEST_PHONE, status="blocked")
-    await post(db_client, wh.messages_body(wh.message_item(text="secret")))
-    assert await count(db, "events") == 0
-    assert await value(db, "SELECT text FROM messages WHERE user_id = $1", user.id) is None
+    data = await post(db_client, wh.messages_body(wh.message_item(text="secret")))
+    assert data["ignored"] == 1
+    assert await count(db, "messages") == 0 and await count(db, "events") == 0
 
 
-async def test_username_user_is_created_by_bsuid(
+async def test_a_user_known_by_bsuid_is_served_without_a_phone(
     db_client: AsyncClient, db: asyncpg.Connection
 ) -> None:
+    user_id = await add_bsuid_user(db, "IN.ABC")
     item = wh.message_item(phone=None, wa_user_id="IN.ABC")
-    await post(db_client, wh.envelope({"messages": [item]}))
-    user = await users.find(db, wa_user_id="IN.ABC", phone=None)
-    assert user is not None and user.phone is None
+    assert (await post(db_client, wh.envelope({"messages": [item]})))["saved"] == 1
+    assert await value(db, "SELECT user_id FROM messages") == user_id
+
+    stranger = wh.message_item(phone=None, wa_user_id="IN.NOBODY")
+    assert (await post(db_client, wh.envelope({"messages": [stranger]})))["ignored"] == 1
 
 
-async def test_phone_is_added_when_a_bsuid_user_later_shows_it(
+async def test_bsuid_is_added_when_an_invited_number_shows_it(
     db_client: AsyncClient, db: asyncpg.Connection
 ) -> None:
-    await post(
-        db_client, wh.envelope({"messages": [wh.message_item(phone=None, wa_user_id="IN.A")]})
-    )
-    both = wh.message_item(phone=wh.TEST_PHONE, wa_user_id="IN.A")
-    await post(db_client, wh.messages_body(both))
+    await users.invite(db, phone=wh.TEST_PHONE)
+    await post(db_client, wh.messages_body(wh.message_item(wa_user_id="IN.A")))
     user = await users.find(db, wa_user_id="IN.A", phone=None)
     assert user is not None and user.phone == wh.TEST_PHONE
     assert await count(db, "users") == 1
@@ -118,12 +115,13 @@ async def test_phone_is_added_when_a_bsuid_user_later_shows_it(
 async def test_identifier_owned_by_another_user_is_not_a_503_loop(
     db_client: AsyncClient, db: asyncpg.Connection
 ) -> None:
-    await users.create(db, wa_user_id="IN.OTHER", phone=None)
-    await users.create(db, wa_user_id=None, phone=wh.TEST_PHONE)
+    other = await add_bsuid_user(db, "IN.OTHER")
+    await users.invite(db, phone=wh.TEST_PHONE)
     # The message names our phone user but carries the other user's BSUID: the BSUID
     # match wins, and the phone is not moved away from its owner.
     await post(db_client, wh.messages_body(wh.message_item(wa_user_id="IN.OTHER")))
     assert await count(db, "users") == 2
+    assert await value(db, "SELECT user_id FROM messages") == other
 
 
 async def test_bad_item_next_to_a_good_one(db_client: AsyncClient, db: asyncpg.Connection) -> None:
@@ -144,13 +142,15 @@ async def test_message_text_is_never_logged(
     assert "યાદ" not in caplog.text and "15551234567" not in caplog.text
 
 
-async def test_burst_from_one_new_number_creates_one_user(
+async def test_burst_from_a_newly_invited_number_is_all_saved(
     db_client: AsyncClient, db: asyncpg.Connection
 ) -> None:
+    user = await users.invite(db, phone=wh.TEST_PHONE)
     bodies = [wh.messages_body(wh.message_item(text=f"m{i}")) for i in range(5)]
     await asyncio.gather(*(post(db_client, body) for body in bodies))
-    assert await count(db, "users") == 1
-    assert await count(db, "messages") == 5
+    assert await count(db, "messages") == 5 and await count(db, "events") == 5
+    after = await users.get(db, user.id)
+    assert after is not None and after.status == "active"
 
 
 async def test_locked_conversation_answers_503_quickly(
