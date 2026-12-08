@@ -34,3 +34,25 @@ def check_startup_config(settings: Settings) -> None:
     problems = config_problems(settings)
     if problems:
         raise ConfigError("Cannot start:\n- " + "\n- ".join(problems))
+
+
+def worker_config_problems(settings: Settings) -> list[str]:
+    """The API's checks, plus what only the worker needs: a model and a way to send."""
+    problems = config_problems(settings)
+    if settings.ENVIRONMENT == "testing":
+        return problems
+    if settings.LLM_PROVIDER == "gemini" and not settings.GEMINI_API_KEY:
+        problems.append("GEMINI_API_KEY is required (or LLM_PROVIDER=fake for a local run)")
+    if not settings.WHATSAPP_DRY_RUN and not settings.is_whatsapp_configured:
+        problems.append(
+            "META_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID are required to send replies "
+            "(or WHATSAPP_DRY_RUN=true for a local run)"
+        )
+    return problems
+
+
+def check_worker_config(settings: Settings) -> None:
+    """Raise ConfigError listing every problem at once."""
+    problems = worker_config_problems(settings)
+    if problems:
+        raise ConfigError("Cannot start:\n- " + "\n- ".join(problems))

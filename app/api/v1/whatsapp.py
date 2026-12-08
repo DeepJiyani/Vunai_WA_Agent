@@ -15,43 +15,58 @@ from app.api.dependencies import (
 )
 from app.core.config import Settings
 from app.core.constants import META_SIGNATURE_HEADER
-from app.core.exceptions import DatabaseUnavailableError, SignatureVerificationError
+from app.core.exceptions import (
+    DatabaseUnavailableError,
+    SignatureVerificationError,
+    UserNotInvitedError,
+)
 from app.core.logging import get_logger
 from app.core.security import verify_meta_signature
 from app.messaging.inbound import save_message, save_status
-from app.messaging.parse import ParsedWebhook, parse_webhook
+from app.messaging.outbound import queue_admin_text
+from app.messaging.parse import InboundMessage, parse_webhook
 from app.schemas.common import StandardResponse
 from app.schemas.whatsapp import (
-    SendMessageResponse,
+    QueuedMessageResponse,
     SendTextMessageRequest,
 )
 from app.services.whatsapp_service import WhatsAppService
+from app.utils.helpers import sanitize_phone_number
 
 logger = get_logger("api.v1.whatsapp")
 router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Cloud API"])
 
+# Errors that mean "the database cannot take this right now": answer 503 so Meta
+# sends the event again later. Items saved before the error are duplicates then.
+_DATABASE_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError)  # incl. TimeoutError
+
 
 @router.post(
     "/messages/text",
-    response_model=StandardResponse[SendMessageResponse],
-    summary="Send WhatsApp Text Message",
+    status_code=202,
+    response_model=StandardResponse[QueuedMessageResponse],
+    summary="Queue a WhatsApp Text Message",
     description=(
-        "Transmits an outbound text message to a WhatsApp user via Meta Cloud API. "
-        "Admin only: needs the X-Admin-Key header."
+        "Queues a text for an invited or active user; the worker sends it under the "
+        "user's lock, like any reply. Outside the user's 24-hour window it is held "
+        "until they write. Admin only: needs the X-Admin-Key header."
     ),
     dependencies=[Depends(require_admin)],
 )
-async def send_text_message_endpoint(
+async def queue_text_message_endpoint(
     request: SendTextMessageRequest = Body(...),
-    whatsapp_service: WhatsAppService = Depends(get_whatsapp_service),
-) -> StandardResponse[SendMessageResponse]:
-    """Dispatch an outbound text message through WhatsApp Cloud API."""
-    result = await whatsapp_service.send_text_message(
-        recipient=request.recipient,
-        message=request.message,
-        preview_url=request.preview_url,
-    )
-    return StandardResponse(success=True, data=result)
+    pool: asyncpg.Pool = Depends(get_pool),
+) -> StandardResponse[QueuedMessageResponse]:
+    """Queue an outbound text. Nothing is sent from the API process (rule 3)."""
+    phone = sanitize_phone_number(request.recipient)
+    try:
+        outbound_id = await queue_admin_text(pool, phone=phone, body=request.message)
+    except _DATABASE_ERRORS as exc:
+        raise DatabaseUnavailableError() from exc
+    if outbound_id is None:
+        raise UserNotInvitedError()
+    logger.info("Admin message %s queued for ...%s", outbound_id, phone[-4:])
+    return StandardResponse(success=True, data=QueuedMessageResponse(outbound_id=outbound_id))
 
 
 @router.get(
@@ -89,23 +104,16 @@ def _ignored(reason: str, body: bytes) -> StandardResponse[dict[str, Any]]:
     return StandardResponse(success=True, data={"status": "ignored", "reason": reason})
 
 
-def _log_event(event: ParsedWebhook) -> None:
-    """Log what arrived without logging what anyone wrote."""
-    for message in event.messages:
-        sender = message.phone or message.wa_user_id or ""
-        logger.info(
-            "WhatsApp message received: id=%s type=%s from=...%s",
-            message.wa_message_id,
-            message.type,
-            sender[-4:],
-        )
-    for status in event.statuses:
-        logger.info("WhatsApp status update: id=%s status=%s", status.wa_message_id, status.status)
-
-
-# Errors that mean "the database cannot take this right now": answer 503 so Meta
-# sends the event again later. Items saved before the error are duplicates then.
-_DATABASE_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError)  # incl. TimeoutError
+def _log_message(message: InboundMessage, outcome: str) -> None:
+    """Log a served user's message without logging what they wrote."""
+    sender = message.phone or message.wa_user_id or ""
+    logger.info(
+        "WhatsApp message %s: id=%s type=%s from=...%s",
+        outcome,
+        message.wa_message_id,
+        message.type,
+        sender[-4:],
+    )
 
 
 @router.post(
@@ -144,15 +152,20 @@ async def receive_webhook_event(
     if event is None:
         return _ignored("not a WhatsApp webhook", body)
 
-    _log_event(event)
     pool = get_pool(request)
-    saved = 0
+    saved = ignored = 0
     try:
         for message in event.messages:
-            result = await save_message(pool, message)
-            saved += result.outcome == "saved"
+            outcome = (await save_message(pool, message)).outcome
+            saved += outcome == "saved"
+            ignored += outcome == "ignored"
+            if outcome != "ignored":  # people who are not invited leave no trace
+                _log_message(message, outcome)
         for status in event.statuses:
-            await save_status(pool, status)
+            if await save_status(pool, status):
+                logger.info(
+                    "WhatsApp status update: id=%s status=%s", status.wa_message_id, status.status
+                )
     except _DATABASE_ERRORS as exc:
         logger.error("Could not save webhook event (%s); answering 503", type(exc).__name__)
         raise DatabaseUnavailableError() from exc
@@ -163,6 +176,7 @@ async def receive_webhook_event(
             "status": "received",
             "messages": len(event.messages),
             "saved": saved,
+            "ignored": ignored,
             "statuses": len(event.statuses),
         },
     )

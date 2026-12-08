@@ -1,59 +1,161 @@
 """Worker process: python -m app.worker_main
 
-Phase 0 has no chat work yet. The worker starts, checks its configuration and
-the database schema, says "worker ready", and then checks the database once a
-minute. It exists now so that auto-start after a reboot can be proven; the chat
-worker and the jobs loop join it in Phase 1.
+Runs the chat worker (answers messages) and the jobs loop (timed work) until it is
+stopped. Only one worker runs per PC. It starts only when its configuration is
+complete and the database schema is current.
+
+    --crash-at <point>   development only: die at that point, to test recovery
 """
 
+import argparse
 import asyncio
 import contextlib
+import os
 import signal
+import socket
 import sys
+from collections.abc import Sequence
 
-from app.core.config import get_settings
+import asyncpg
+
+from app.bot.prompt_loader import load_prompt
+from app.core import crash_points
+from app.core.config import Settings, get_settings
 from app.core.logging import get_logger, setup_logging
-from app.core.startup_checks import ConfigError, check_startup_config
+from app.core.startup_checks import ConfigError, check_worker_config
 from app.db.migrate import MigrationError, assert_schema_current
-from app.db.pool import create_pool
+from app.db.pool import WORKER_SERVER_SETTINGS, create_pool
+from app.db.repos.events import INBOX_CHANNEL
+from app.integrations.base import BaseAIClient
+from app.integrations.fake_client import FAKE_MODEL, FakeClient
+from app.integrations.http import new_http_client
+from app.integrations.llm_limiter import LlmLimiter
+from app.integrations.whatsapp_client import WhatsAppClient
+from app.scheduler.handlers import HANDLERS, schedule_housekeeping
+from app.scheduler.jobs_loop import JobsLoop
+from app.worker.chat_worker import ChatWorker, WorkerConfig
+from app.worker.supervisor import supervise
+from app.worker.turn import TurnDeps, run_turn
+from app.worker.wakeup import AnotherWorkerRunning, Listener
 
 logger = get_logger("app.worker")
 
-HEARTBEAT_SECONDS = 60
+SPARE_CONNECTIONS = 4  # besides one per turn: claims, lock renewal, limiter, jobs
+COMMAND_TIMEOUT_S = 10.0
 
 
-async def run(stop: asyncio.Event) -> None:
+def model_client(settings: Settings) -> BaseAIClient:
+    """The chat model. Only its SDK is loaded, which keeps a restart quick."""
+    if settings.LLM_PROVIDER == "fake":
+        return FakeClient()
+    from app.integrations.gemini_client import GeminiClient
+
+    return GeminiClient(settings)
+
+
+def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) -> TurnDeps:
+    """What every turn uses. The fake model is counted under its own name, never the real one's."""
+    model = FAKE_MODEL if settings.LLM_PROVIDER == "fake" else settings.AGENT_MODEL
+    return TurnDeps(
+        pool=pool,
+        whatsapp=whatsapp,
+        model=model_client(settings),
+        limiter=LlmLimiter(pool, settings.LLM_LIMITS),
+        bundle=load_prompt("gemini", model=model),
+        context_messages=settings.CONTEXT_MESSAGES,
+        late_reply_minutes=settings.LATE_REPLY_MINUTES,
+        doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
+    )
+
+
+async def run(stop: asyncio.Event, *, host: str | None = None) -> None:
     settings = get_settings()
     setup_logging(level=settings.LOG_LEVEL, log_dir=settings.LOG_DIR, file_name="worker.log")
-    check_startup_config(settings)
+    check_worker_config(settings)
 
-    pool = await create_pool(settings.DATABASE_URL, app_name="wa_agent_worker", max_size=2)
+    pool = await create_pool(
+        settings.DATABASE_URL,
+        app_name="wa_agent_worker",
+        max_size=settings.WORKER_CONCURRENCY + SPARE_CONNECTIONS,
+        command_timeout=COMMAND_TIMEOUT_S,
+        server_settings=WORKER_SERVER_SETTINGS,
+    )
+    http = new_http_client()
     try:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
-        logger.info("worker ready")
-
-        while not stop.is_set():
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=HEARTBEAT_SECONDS)
-            if stop.is_set():
-                break
-            try:
-                await pool.fetchval("SELECT 1")
-            except Exception as exc:  # keep running; the pool reconnects on its own
-                logger.error("Database check failed: %s", exc)
+        whatsapp = WhatsAppClient(settings, http)
+        await _serve(settings, pool, whatsapp, stop, host or socket.gethostname())
     finally:
+        await http.aclose()
         await pool.close()
         logger.info("worker stopped")
+
+
+async def _serve(
+    settings: Settings,
+    pool: asyncpg.Pool,
+    whatsapp: WhatsAppClient,
+    stop: asyncio.Event,
+    host: str,
+) -> None:
+    wake = asyncio.Event()
+    listener = Listener(settings.DATABASE_URL, channel=INBOX_CHANNEL, host=host, wake=wake)
+    tasks = [asyncio.create_task(listener.run(), name="listener")]
+    try:
+        # The listener takes this PC's worker lock; nothing else starts before it has it.
+        ready = asyncio.create_task(listener.ready.wait())
+        await asyncio.wait([ready, tasks[0]], return_when=asyncio.FIRST_COMPLETED)
+        ready.cancel()
+        if tasks[0].done():
+            tasks[0].result()  # raises AnotherWorkerRunning
+
+        deps = turn_deps(settings, pool, whatsapp)
+        worker = ChatWorker(
+            pool,
+            WorkerConfig(
+                host=host,
+                concurrency=settings.WORKER_CONCURRENCY,
+                lease_seconds=settings.LOCK_TTL_SECONDS,
+                quiet_seconds=settings.CHAT_QUIET_SECONDS,
+                max_wait_seconds=settings.CHAT_MAX_WAIT_SECONDS,
+            ),
+            lambda claim: run_turn(deps, claim),
+            wake,
+            on_resume=listener.restart,
+        )
+        jobs_loop = JobsLoop(pool, HANDLERS, owner=f"{host}:{os.getpid()}")
+        async with pool.acquire() as conn:
+            await schedule_housekeeping(conn)
+
+        loops = [
+            asyncio.create_task(supervise("chat worker", lambda: worker.run(stop)), name="chat"),
+            asyncio.create_task(supervise("jobs loop", lambda: jobs_loop.run(stop)), name="jobs"),
+        ]
+        tasks += loops
+        logger.info(
+            "worker ready (model %s%s)",
+            deps.bundle.settings.model,
+            ", dry run: nothing is sent to WhatsApp" if settings.WHATSAPP_DRY_RUN else "",
+        )
+        # The loops return once ``stop`` is set; the listener only ends with an error.
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if tasks[0].done():
+            tasks[0].result()
+        await asyncio.gather(*loops)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _install_stop_handlers(stop: asyncio.Event) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        # Windows has no loop signal handlers: Ctrl+C arrives as KeyboardInterrupt,
+        # which cancels the tasks, and they give their locks back on the way out.
+        with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
-        except NotImplementedError:  # Windows: Ctrl+C arrives as KeyboardInterrupt
-            pass
 
 
 async def _main() -> None:
@@ -62,12 +164,20 @@ async def _main() -> None:
     await run(stop)
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m app.worker_main", description=__doc__)
+    parser.add_argument("--crash-at", choices=crash_points.CRASH_POINTS, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.crash_at:
+        if get_settings().ENVIRONMENT != "development":
+            sys.exit("--crash-at is for development only (ENVIRONMENT=development)")
+        crash_points.arm(args.crash_at)
+
     try:
         asyncio.run(_main())
     except KeyboardInterrupt:
         pass
-    except (ConfigError, MigrationError) as exc:
+    except (ConfigError, MigrationError, AnotherWorkerRunning) as exc:
         sys.exit(str(exc))
 
 

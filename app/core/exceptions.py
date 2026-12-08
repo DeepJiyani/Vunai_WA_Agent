@@ -85,6 +85,17 @@ class DatabaseUnavailableError(AppException):
         )
 
 
+class UserNotInvitedError(AppException):
+    """A message was addressed to a number that is not an invited or active user."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="This number is not an invited user. Invite it first: scripts/add_user.py",
+            status_code=404,
+            error_code="USER_NOT_INVITED",
+        )
+
+
 class ProviderNotFoundError(AppException):
     """Raised when an unrecognized provider name is requested."""
 

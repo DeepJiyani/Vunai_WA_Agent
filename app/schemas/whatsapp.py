@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class SendTextMessageRequest(BaseModel):
-    """Request payload to send a text message via WhatsApp Cloud API."""
+    """A text to send to an invited or active user."""
 
     recipient: str = Field(
         ...,
@@ -22,21 +22,13 @@ class SendTextMessageRequest(BaseModel):
         description="The text message body to deliver to the recipient.",
         examples=["Hello from WhatsApp Cloud API Backend!"],
     )
-    preview_url: bool = Field(
-        default=False,
-        description="Whether to generate a link preview if URL is detected in text.",
-    )
 
 
-class SendMessageResponse(BaseModel):
-    """Response payload returned when a WhatsApp message is accepted by Meta."""
+class QueuedMessageResponse(BaseModel):
+    """A message accepted for sending; the worker sends it."""
 
-    messaging_product: str = Field(default="whatsapp")
-    message_id: str = Field(
-        description="Unique WhatsApp message ID assigned by Meta (e.g. wamid.HBg...)"
-    )
-    recipient: str = Field(description="Normalized recipient phone number")
-    status: str = Field(default="accepted", description="Delivery dispatch status")
+    outbound_id: int = Field(description="Our ID for the message (outbound_messages.id)")
+    status: str = Field(default="queued")
 
 
 # Webhook schemas.

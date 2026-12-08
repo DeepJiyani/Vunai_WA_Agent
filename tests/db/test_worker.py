@@ -1,42 +1,85 @@
-"""The Phase 0 worker starts, reports ready and stops cleanly (D7 at startup)."""
+"""The worker process starts, answers a message and stops cleanly; it refuses to start
+when it should not (D7 at startup)."""
 
 import asyncio
 import logging
+import uuid
 
+import asyncpg
 import pytest
 
 from app import worker_main
 from app.core.config import Settings
+from app.core.startup_checks import worker_config_problems
 from app.db.migrate import MigrationError
+from app.worker.wakeup import AnotherWorkerRunning
+from tests.db.helpers import active_user, value
+from tests.support.chat import incoming, until
+
+PHONE = "919800000001"
 
 
 @pytest.fixture
-def worker_settings(monkeypatch: pytest.MonkeyPatch, test_dsn: str) -> Settings:
+def worker_settings(
+    monkeypatch: pytest.MonkeyPatch, db: asyncpg.Connection, test_dsn: str, schema_name: str
+) -> Settings:
+    """A local-run configuration on the test's own schema: fake model, nothing sent."""
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         ENVIRONMENT="testing",
-        DATABASE_URL=test_dsn,
+        DATABASE_URL=f"{test_dsn}?search_path={schema_name}",
+        LLM_PROVIDER="fake",
+        WHATSAPP_DRY_RUN=True,
+        CHAT_QUIET_SECONDS=0,
     )
     monkeypatch.setattr(worker_main, "get_settings", lambda: settings)
     monkeypatch.setattr(worker_main, "setup_logging", lambda **_: None)
     return settings
 
 
-async def test_worker_reports_ready_and_stops(
-    worker_settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def host() -> str:
+    return f"test-{uuid.uuid4().hex[:8]}"
+
+
+async def test_worker_answers_a_message_and_stops(
+    worker_settings: Settings,
+    db: asyncpg.Connection,
+    worker_pool: asyncpg.Pool,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(worker_main, "assert_schema_current", _no_pending)
+    await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "kem cho")
     stop = asyncio.Event()
-    with caplog.at_level(logging.INFO, logger="app.worker"):
-        task = asyncio.create_task(worker_main.run(stop))
-        for _ in range(50):
-            if "worker ready" in caplog.text:
-                break
-            await asyncio.sleep(0.05)
+
+    async def replied() -> bool:
+        return await value(db, "SELECT count(*) FROM outbound_messages WHERE status = 'sent'") == 1
+
+    with caplog.at_level(logging.INFO):
+        task = asyncio.create_task(worker_main.run(stop, host=host()))
+        try:
+            await until(replied, timeout=20)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, timeout=10)
+
+    assert "worker ready (model fake, dry run" in caplog.text and "worker stopped" in caplog.text
+    assert "[dry run] to ...0001: Fake reply 1 to: kem cho" in capsys.readouterr().out
+    assert "kem cho" not in caplog.text  # message text is never logged
+    assert await value(db, "SELECT count(*) FROM jobs WHERE kind = 'housekeeping'") == 2
+    assert await value(db, "SELECT count(*) FROM conversations WHERE lock_owner IS NOT NULL") == 0
+
+
+async def test_a_second_worker_on_the_same_pc_refuses_to_start(worker_settings: Settings) -> None:
+    name, stop = host(), asyncio.Event()
+    first = asyncio.create_task(worker_main.run(stop, host=name))
+    try:
+        await asyncio.sleep(1.0)
+        with pytest.raises(AnotherWorkerRunning):
+            await asyncio.wait_for(worker_main.run(asyncio.Event(), host=name), timeout=10)
+    finally:
         stop.set()
-        await asyncio.wait_for(task, timeout=5)
-    assert "worker ready" in caplog.text
-    assert "worker stopped" in caplog.text
+        await asyncio.wait_for(first, timeout=10)
 
 
 async def test_worker_refuses_to_start_with_pending_migrations(
@@ -50,5 +93,24 @@ async def test_worker_refuses_to_start_with_pending_migrations(
         await worker_main.run(asyncio.Event())
 
 
-async def _no_pending(conn: object) -> None:
-    return None
+def test_the_worker_needs_a_model_and_a_way_to_send() -> None:
+    def settings(**extra: object) -> Settings:
+        return Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            ENVIRONMENT="development",
+            WHATSAPP_APP_SECRET="s",
+            WHATSAPP_VERIFY_TOKEN="v",
+            DATABASE_URL="postgresql://x/y",
+            **extra,  # type: ignore[arg-type]
+        )
+
+    problems = worker_config_problems(settings())
+    assert len(problems) == 2 and "GEMINI_API_KEY" in problems[0] and "META_ACCESS" in problems[1]
+    assert worker_config_problems(settings(LLM_PROVIDER="fake", WHATSAPP_DRY_RUN=True)) == []
+
+
+def test_crash_points_are_for_development_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    production = Settings(_env_file=None, ENVIRONMENT="production")  # type: ignore[call-arg]
+    monkeypatch.setattr(worker_main, "get_settings", lambda: production)
+    with pytest.raises(SystemExit, match="development only"):
+        worker_main.main(["--crash-at", "after_llm"])

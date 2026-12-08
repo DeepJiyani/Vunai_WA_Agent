@@ -7,80 +7,62 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from app.api.dependencies import get_whatsapp_service
-from app.core.exceptions import AuthenticationError, ProviderNotConfiguredError
-from app.schemas.whatsapp import SendMessageResponse
+from app.api.dependencies import get_pool, get_whatsapp_service
+from app.api.v1 import whatsapp as whatsapp_routes
+from app.core.exceptions import AuthenticationError
 from tests.conftest import ADMIN_HEADERS
 
+SEND_URL = "/api/v1/whatsapp/messages/text"
 
-@pytest.mark.asyncio
-async def test_send_whatsapp_message_endpoint_success(
-    app: FastAPI, async_client: AsyncClient
+
+async def test_admin_message_is_queued_not_sent(
+    app: FastAPI, async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify POST /api/v1/whatsapp/messages/text returns accepted status."""
-    mock_wa_service = MagicMock()
-    mock_wa_service.send_text_message = AsyncMock(
-        return_value=SendMessageResponse(
-            messaging_product="whatsapp",
-            message_id="wamid.HBgLMTIzNDU2Nzg5MA==",
-            recipient="15551234567",
-            status="accepted",
-        )
-    )
+    queue = AsyncMock(return_value=42)
+    monkeypatch.setattr(whatsapp_routes, "queue_admin_text", queue)
+    pool = MagicMock()
+    app.dependency_overrides[get_pool] = lambda: pool
 
-    app.dependency_overrides[get_whatsapp_service] = lambda: mock_wa_service
+    payload = {"recipient": "+1 (555) 123-4567", "message": "Test outbound message"}
+    response = await async_client.post(SEND_URL, json=payload, headers=ADMIN_HEADERS)
 
-    payload = {
-        "recipient": "+1 (555) 123-4567",
-        "message": "Test outbound message",
-        "preview_url": False,
-    }
-    response = await async_client.post(
-        "/api/v1/whatsapp/messages/text", json=payload, headers=ADMIN_HEADERS
-    )
-    assert response.status_code == 200
-
-    data = response.json()
-    assert data["success"] is True
-    assert data["data"]["message_id"] == "wamid.HBgLMTIzNDU2Nzg5MA=="
-    assert data["data"]["recipient"] == "15551234567"
-    assert data["data"]["status"] == "accepted"
-
-    mock_wa_service.send_text_message.assert_awaited_once_with(
-        recipient="+1 (555) 123-4567",
-        message="Test outbound message",
-        preview_url=False,
-    )
-    app.dependency_overrides.clear()
+    assert response.status_code == 202
+    assert response.json()["data"] == {"outbound_id": 42, "status": "queued"}
+    queue.assert_awaited_once_with(pool, phone="15551234567", body="Test outbound message")
 
 
-@pytest.mark.asyncio
-async def test_send_whatsapp_message_unconfigured_returns_503(
-    app: FastAPI,
-    async_client: AsyncClient,
+async def test_admin_message_to_a_number_that_is_not_invited_is_refused(
+    app: FastAPI, async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify unconfigured WhatsApp credentials return 503."""
-    mock_wa_service = MagicMock()
-    mock_wa_service.send_text_message = AsyncMock(
-        side_effect=ProviderNotConfiguredError("whatsapp")
-    )
-    app.dependency_overrides[get_whatsapp_service] = lambda: mock_wa_service
+    monkeypatch.setattr(whatsapp_routes, "queue_admin_text", AsyncMock(return_value=None))
+    app.dependency_overrides[get_pool] = lambda: MagicMock()
 
     payload = {"recipient": "15551234567", "message": "Test"}
-    response = await async_client.post(
-        "/api/v1/whatsapp/messages/text", json=payload, headers=ADMIN_HEADERS
-    )
-    assert response.status_code == 503
+    response = await async_client.post(SEND_URL, json=payload, headers=ADMIN_HEADERS)
 
-    data = response.json()
-    assert data["success"] is False
-    assert data["error"]["code"] == "PROVIDER_NOT_CONFIGURED"
-    app.dependency_overrides.clear()
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "USER_NOT_INVITED"
+
+
+async def test_admin_message_without_a_database_is_503(
+    app: FastAPI, async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(whatsapp_routes, "queue_admin_text", AsyncMock(side_effect=OSError("down")))
+    app.dependency_overrides[get_pool] = lambda: MagicMock()
+
+    payload = {"recipient": "15551234567", "message": "Test"}
+    response = await async_client.post(SEND_URL, json=payload, headers=ADMIN_HEADERS)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
 
 
 @pytest.mark.asyncio
-async def test_send_whatsapp_message_validation_error(async_client: AsyncClient) -> None:
+async def test_send_whatsapp_message_validation_error(
+    app: FastAPI, async_client: AsyncClient
+) -> None:
     """Verify invalid phone number length or empty message returns 422."""
+    app.dependency_overrides[get_pool] = lambda: MagicMock()
     payload = {"recipient": "12", "message": ""}
     response = await async_client.post(
         "/api/v1/whatsapp/messages/text", json=payload, headers=ADMIN_HEADERS
