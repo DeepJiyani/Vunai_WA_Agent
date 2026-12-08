@@ -49,6 +49,16 @@ def test_model_override() -> None:
     assert load_prompt("openai", model="gpt-4o").settings.model == "gpt-4o"
 
 
+def test_gemini_model_comes_from_agent_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Gemini prompt folder names no model: the chat model is the AGENT_MODEL setting."""
+    from app.core import config
+
+    fake = config.Settings(_env_file=None, AGENT_MODEL="gemini-test-model")  # type: ignore[call-arg]
+    monkeypatch.setattr(config, "get_settings", lambda: fake)
+    assert load_prompt("gemini").settings.model == "gemini-test-model"
+    assert load_prompt("gemini", model="other").settings.model == "other"
+
+
 def test_version_ignores_dynamic_values() -> None:
     bundle = load_prompt("claude")
     version = bundle.version

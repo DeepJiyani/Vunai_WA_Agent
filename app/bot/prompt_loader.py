@@ -7,7 +7,8 @@ Layout (one self-contained folder per provider)::
         <provider>/system.md      fixed prompt template for that model
         <provider>/turn.md        per-turn block ({now}, {turn_hint}), sent after it
         <provider>/examples.md    few-shot examples, injected via {examples}
-        <provider>/settings.toml  model and generation settings
+        <provider>/settings.toml  generation settings (and the model, except for Gemini,
+                                  whose model is the AGENT_MODEL setting)
 
 system.md must not change between turns, so providers can serve it from their
 prompt cache; everything that changes per turn goes in turn.md, which is sent
@@ -21,6 +22,7 @@ import tomllib
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from app.integrations.base import ChatOptions, ReasoningEffort, SystemPrompt
 
@@ -112,7 +114,8 @@ def load_prompt(provider: str, model: str | None = None) -> PromptBundle:
 
     Args:
         provider: One of SUPPORTED_PROVIDERS.
-        model: Optional model id overriding the one in settings.toml.
+        model: Optional model id. Without it, the model comes from settings.toml, or
+            for Gemini from the AGENT_MODEL setting, so the chat model lives in config.
     """
     if provider not in SUPPORTED_PROVIDERS:
         raise PromptConfigError(
@@ -126,8 +129,10 @@ def load_prompt(provider: str, model: str | None = None) -> PromptBundle:
     _check_placeholders(folder / "turn.md", turn_template, TURN_PLACEHOLDERS, SYSTEM_PLACEHOLDERS)
 
     settings = _read_settings(folder / "settings.toml")
-    if model:
-        settings = replace(settings, model=model)
+    model = model or settings.model or _configured_model(provider)
+    if not model:
+        raise PromptConfigError(f"No model for '{provider}': pass one or set it in settings.toml")
+    settings = replace(settings, model=model)
 
     return PromptBundle(
         provider=provider,
@@ -156,9 +161,18 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _configured_model(provider: str) -> str:
+    """The model from config for providers whose settings.toml names none (Gemini)."""
+    if provider != "gemini":
+        return ""
+    from app.core.config import get_settings  # local: keeps the loader free of config at import
+
+    return get_settings().AGENT_MODEL
+
+
 def _read_settings(path: Path) -> ProviderSettings:
     try:
-        data = tomllib.loads(_read(path))
+        data: dict[str, Any] = {"model": "", **tomllib.loads(_read(path))}
         return ProviderSettings(**data)
     except (tomllib.TOMLDecodeError, TypeError) as exc:
         raise PromptConfigError(f"Invalid settings file {path}: {exc}") from exc
