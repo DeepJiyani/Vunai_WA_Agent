@@ -775,6 +775,13 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - **A stopped number and `add_user.py`.** A plain invite leaves a stopped number stopped and says so. `--force` makes it active again. `--force` on a number that asked for deletion also removes its marker.
   - **`DATA_HASH_KEY` is required.** The worker does not start without a key of at least 32 characters, and `add_user.py` needs it to check the marker. `scripts/init_env.py` creates one. If the key is ever changed, the old markers no longer match any number.
   - **The marker** holds a hash of the phone number, and one of the Meta user ID when it is known. Nothing else of the user is kept.
+- **Step 13 (9 December).** Retention as built, with what section 3.11 left open:
+  - **Age** is counted from the moment a row was stored.
+  - **A message** goes when it is older than 90 days, its session is closed and its inbox entry is handled. Its inbox entry and the record of its sending go with it.
+  - **A message that never got a session** (for example one that waited while its user was blocked) goes after 90 days too, once its inbox entry is handled.
+  - **Fixed texts and admin messages** are not in the history. Their records go after 90 days whatever their status: a text that could not be sent for 90 days is not sent later.
+  - **Inbox entries that belong to no message** go after 90 days once they are handled. One that still waits stays.
+  - Housekeeping logs the three counts, nothing else.
 
 ## 10. Day-by-day schedule
 

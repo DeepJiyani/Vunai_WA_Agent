@@ -245,3 +245,25 @@ async def mark_as_commands(conn: Connection, message_ids: list[int]) -> None:
         message_ids,
         COMMAND_TYPE,
     )
+
+
+async def delete_older_than(conn: Connection, *, days: int) -> int:
+    """Retention: delete the messages older than this, with their inbox entries and
+    send records (the tables delete those with the message).
+
+    A message stays while its session is not closed, so nothing goes before its
+    summary and facts exist, and while its inbox entry is not handled. Returns how
+    many messages were deleted.
+    """
+    result = await conn.execute(
+        """
+        DELETE FROM messages m
+        WHERE m.created_at < now() - make_interval(days => $1)
+          AND NOT EXISTS (
+              SELECT 1 FROM sessions s WHERE s.id = m.session_id AND s.closed_at IS NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM events e WHERE e.message_id = m.id AND e.processed_at IS NULL)
+        """,
+        days,
+    )
+    return int(result.split()[-1])

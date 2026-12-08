@@ -241,7 +241,7 @@ async def test_housekeeping_embeds_the_facts_without_a_vector_of_the_current_mod
     )
     never = await remember(db, user.id, "Has an exam on 18 December 2026", embed=False)
     model = FakeClient()
-    every_handler = handlers(fake_embedder(worker_pool, model))
+    every_handler = handlers(fake_embedder(worker_pool, model), retention_days=90)
 
     await schedule_housekeeping(db)
     assert await JobsLoop(worker_pool, every_handler, owner="loop:1").run_due() == 1
@@ -277,7 +277,7 @@ async def test_housekeeping_goes_on_when_the_embedding_call_fails(
     await schedule_housekeeping(db)
     assert (
         await JobsLoop(
-            worker_pool, handlers(fake_embedder(worker_pool, model)), owner="l:1"
+            worker_pool, handlers(fake_embedder(worker_pool, model), retention_days=90), owner="l:1"
         ).run_due()
         == 1
     )

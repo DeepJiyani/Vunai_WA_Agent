@@ -138,7 +138,8 @@ async def _serve(
             wake,
             on_resume=listener.restart,
         )
-        jobs_loop = JobsLoop(pool, handlers(deps.embedder), owner=f"{host}:{os.getpid()}")
+        every_handler = handlers(deps.embedder, retention_days=settings.MESSAGE_RETENTION_DAYS)
+        jobs_loop = JobsLoop(pool, every_handler, owner=f"{host}:{os.getpid()}")
         async with pool.acquire() as conn:
             await schedule_housekeeping(conn)
 

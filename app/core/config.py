@@ -103,6 +103,11 @@ class Settings(BaseSettings):
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
     )
+    MESSAGE_RETENTION_DAYS: int = Field(
+        default=90,
+        ge=1,
+        description="Messages of closed sessions are deleted after this; summaries and facts stay",
+    )
     LATE_REPLY_MINUTES: int = Field(
         default=15, gt=0, description="Older messages get a 'sorry for the delay' note"
     )

@@ -94,3 +94,17 @@ async def mark_processed(
         error,
     )
     return int(result.split()[-1])
+
+
+async def delete_handled_older_than(conn: Connection, *, days: int) -> int:
+    """Retention: delete handled inbox entries older than this that belong to no
+    message (an entry of a message is deleted together with its message)."""
+    result = await conn.execute(
+        """
+        DELETE FROM events
+        WHERE message_id IS NULL AND processed_at IS NOT NULL
+          AND created_at < now() - make_interval(days => $1)
+        """,
+        days,
+    )
+    return int(result.split()[-1])

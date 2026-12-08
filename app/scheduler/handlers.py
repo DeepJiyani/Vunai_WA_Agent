@@ -7,7 +7,7 @@ import asyncpg
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import jobs, llm_calls
+from app.db.repos import events, jobs, llm_calls, messages, outbound
 from app.db.repos.jobs import Job
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory.embedder import Embedder, embed_missing
@@ -26,9 +26,15 @@ async def schedule_housekeeping(conn: Connection, *, in_seconds: float = 0) -> N
     await jobs.schedule(conn, kind=HOUSEKEEPING, in_seconds=in_seconds, dedupe_key=HOUSEKEEPING)
 
 
-async def housekeeping(pool: asyncpg.Pool, job: Job, *, embedder: Embedder) -> Finish:
-    """Tidy the model-call records, embed the facts that have no vector of the
-    current model, then schedule tomorrow's run."""
+async def housekeeping(
+    pool: asyncpg.Pool, job: Job, *, embedder: Embedder, retention_days: int
+) -> Finish:
+    """Tidy the model-call records, delete what is older than the retention time,
+    embed the facts that have no vector of the current model, then schedule
+    tomorrow's run.
+
+    Summaries and facts are not touched: they stay until the user deletes them.
+    """
     async with pool.acquire() as conn:
         abandoned = await llm_calls.mark_abandoned(conn, older_than_minutes=ABANDONED_AFTER_MINUTES)
         deleted = await llm_calls.delete_older_than(conn, days=KEEP_LLM_CALLS_DAYS)
@@ -36,6 +42,18 @@ async def housekeeping(pool: asyncpg.Pool, job: Job, *, embedder: Embedder) -> F
         "Housekeeping: %s model calls marked abandoned, %s old records deleted",
         abandoned,
         deleted,
+    )
+    async with pool.acquire() as conn:
+        old_messages = await messages.delete_older_than(conn, days=retention_days)
+        old_texts = await outbound.delete_older_than(conn, days=retention_days)
+        old_events = await events.delete_handled_older_than(conn, days=retention_days)
+    logger.info(
+        "Housekeeping: older than %s days and deleted: %s messages, "
+        "%s fixed texts, %s inbox entries without a message",
+        retention_days,
+        old_messages,
+        old_texts,
+        old_events,
     )
     try:
         embedded = await embed_missing(pool, embedder)
@@ -51,6 +69,10 @@ async def housekeeping(pool: asyncpg.Pool, job: Job, *, embedder: Embedder) -> F
     return schedule_next
 
 
-def handlers(embedder: Embedder) -> dict[str, Handler]:
+def handlers(embedder: Embedder, *, retention_days: int) -> dict[str, Handler]:
     """The handler of every job kind, with what it needs."""
-    return {HOUSEKEEPING: functools.partial(housekeeping, embedder=embedder)}
+    return {
+        HOUSEKEEPING: functools.partial(
+            housekeeping, embedder=embedder, retention_days=retention_days
+        )
+    }

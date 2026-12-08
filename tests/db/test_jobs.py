@@ -142,7 +142,7 @@ async def test_housekeeping_tidies_model_calls_and_schedules_tomorrow(
     assert await count(db, "jobs") == 1
 
     model = FakeClient()
-    every_handler = handlers(fake_embedder(worker_pool, model))
+    every_handler = handlers(fake_embedder(worker_pool, model), retention_days=90)
     assert await JobsLoop(worker_pool, every_handler, owner="loop:1").run_due() == 1
     assert model.embed_calls == []  # no fact is without its vector
 

@@ -310,3 +310,19 @@ async def cancel_open(conn: Connection, user_id: int) -> None:
         """,
         user_id,
     )
+
+
+async def delete_older_than(conn: Connection, *, days: int) -> int:
+    """Retention: delete the fixed texts and admin messages older than this. A reply
+    is deleted together with its message in the history.
+
+    The status does not matter: what has not gone out by then is not sent any more.
+    """
+    result = await conn.execute(
+        """
+        DELETE FROM outbound_messages
+        WHERE message_id IS NULL AND created_at < now() - make_interval(days => $1)
+        """,
+        days,
+    )
+    return int(result.split()[-1])
