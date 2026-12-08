@@ -733,6 +733,18 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - the phase moved 12 working days earlier.
 - **Small:** the overload retry (D8) and the wrong-script guard (D9), both from the Phase 1 report.
 
+**Changes during the build**
+- **Step 5, test U5 (8 December).** The plan said the token estimate is never below Gemini's count and at most 1.6 times it. Measured on 292 texts (eval messages, bursts, fixed texts and the bot replies of the Phase 1 baseline run), the first half holds and the second does not for plain English:
+  - Gujarati script 1.23 times the real count in total, Devanagari 1.36, English letters 1.32, all texts 1.31.
+  - A single plain-English text reaches 2.18 times. An English word is usually one token; a romanized Gujarati or Hindi word of the same length is two or three. A count by script cannot tell them apart, and the rate must be safe for the romanized words.
+  - U5 now checks: never below the real count; no single text above 2.3 times; all texts together at most 1.4 times.
+  - Effect: an all-English chat keeps less history than the budget would allow. Nothing goes over the budget.
+  - The fixture has all 292 texts, not about 60.
+- **Step 4 (8 December).** The smoke test on `gemini-3.1-flash-lite` gave no result: on three runs 15 of its 21 calls were answered with "503 high demand". It is run again on the gate day. D1 does not depend on it.
+- **Step 6 (8 December).** Section 4 said `public` in the test database holds only the extension. On this PC it also held a `schema_migrations` table from a Phase 0 run of `migrate --test`, and on a fresh clone it would hold nothing, not even the extension. Two small changes make the tests the same on every machine:
+  - the test fixtures create the `vector` extension in `public` if it is missing;
+  - the migration runner reads the history table of the schema it migrates (the first on the search path), not whichever `schema_migrations` the search path finds. In the real database that is `public`, as before.
+
 ## 10. Day-by-day schedule
 
 | Day | Work |
