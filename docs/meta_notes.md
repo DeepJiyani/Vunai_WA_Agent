@@ -55,5 +55,5 @@ Submitted on 8 December 2026 through the Graph API (`POST /<WABA_ID>/message_tem
 Rules that matter when sending them (Phase 4):
 - `{{1}}` in `reminder_v1` is the reminder text. A template variable may not contain new lines, tabs or more than four spaces in a row, so code must flatten the text before sending, and keep it short.
 - The quick-reply button's payload is set at send time; Phase 4 puts the held message's ID in it so the tap can be routed by code.
-- Approval status: record here when Meta decides.
+- Approval status, checked 8 December 2026: all six versions **APPROVED**. `reminder_v1` stayed Utility; **Meta re-classed `update_v1` (all three languages) as Marketing**. Marketing messages cost more and Meta may limit how many reach one person; Phase 4 decides whether to keep it or submit a new utility wording.
 - Sending a template outside the 24-hour window needs a payment method on the account (not added yet; needed from Phase 4).
