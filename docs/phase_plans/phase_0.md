@@ -253,7 +253,9 @@ The business number is already registered on the Cloud API and the `.env` values
 | `reminder_v1` | Reminder: {{1}}<br>You asked me to remind you about this. | રિમાઇન્ડર: {{1}}<br>તમે મને આ યાદ કરાવવા કહ્યું હતું. | रिमाइंडर: {{1}}<br>आपने मुझे यह याद दिलाने को कहा था। |
 | `update_v1` + button | You have an update on your request. [Show] | તમારી વિનંતી પર નવી માહિતી છે. [બતાવો] | आपके अनुरोध पर नई जानकारी है। [दिखाएं] |
 
-The main plan gives `reminder_v1` as "Reminder: {text}". Meta rejects a body that ends with a variable, so a fixed closing line is added. This is a wording change (minor). Please check the Gujarati and Hindi wording before submission.
+The main plan gives `reminder_v1` as "Reminder: {text}". Meta rejects a body that ends with a variable, so a fixed closing line is added. This is a wording change (minor).
+
+**Submitted on 8 December** through the Graph API, with two more wording changes: `update_v1` gained "Tap Show to see it" (so Meta reads it as a utility message about the user's request), and the Gujarati and Hindi bodies use "અંગે" / "के बारे में" ("about"). The exact submitted text is in `docs/meta_notes.md`, section 3.
 
 **Identity check:** read Meta's current documentation on phone number versus Meta user ID in webhooks and write the answer, with the field names, to `docs/meta_notes.md` for the Phase 1 schema.
 

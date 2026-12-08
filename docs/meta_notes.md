@@ -41,9 +41,19 @@ Sources:
 
 ## 3. Templates
 
-To be submitted in WhatsApp Manager (category Utility), in English, Gujarati and Hindi. The wording is in the Phase 0 plan, section 3.10. Record each template's name, language and approval status here once submitted.
+Submitted on 8 December 2026 through the Graph API (`POST /<WABA_ID>/message_templates`), category Utility. Status right after submission: PENDING (Meta review). Check with `GET /<WABA_ID>/message_templates?fields=name,language,status,category`.
 
-| Template | English | Gujarati | Hindi |
+| Template | Language | Body | Button |
 |---|---|---|---|
-| `reminder_v1` | not submitted | not submitted | not submitted |
-| `update_v1` | not submitted | not submitted | not submitted |
+| `reminder_v1` | `en` | Reminder: {{1}}<br><br>You asked me to remind you about this. | none |
+| `reminder_v1` | `gu` | રિમાઇન્ડર: {{1}}<br><br>તમે મને આ યાદ કરાવવા કહ્યું હતું. | none |
+| `reminder_v1` | `hi` | रिमाइंडर: {{1}}<br><br>आपने मुझे यह याद दिलाने को कहा था। | none |
+| `update_v1` | `en` | You have an update on your request. Tap Show to see it. | Quick reply "Show" |
+| `update_v1` | `gu` | તમારી વિનંતી અંગે નવી માહિતી છે. જોવા માટે બતાવો દબાવો. | Quick reply "બતાવો" |
+| `update_v1` | `hi` | आपके अनुरोध के बारे में नई जानकारी है। देखने के लिए दिखाएं दबाएं। | Quick reply "दिखाएं" |
+
+Rules that matter when sending them (Phase 4):
+- `{{1}}` in `reminder_v1` is the reminder text. A template variable may not contain new lines, tabs or more than four spaces in a row, so code must flatten the text before sending, and keep it short.
+- The quick-reply button's payload is set at send time; Phase 4 puts the held message's ID in it so the tap can be routed by code.
+- Approval status: record here when Meta decides.
+- Sending a template outside the 24-hour window needs a payment method on the account (not added yet; needed from Phase 4).
