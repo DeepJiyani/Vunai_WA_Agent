@@ -10,7 +10,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import asyncpg
@@ -30,9 +30,10 @@ from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_day
 from app.integrations.throttle import DailyQuotaExhausted
 from app.integrations.whatsapp_client import SendOutcome
+from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox
-from app.worker import model_call
+from app.worker import model_call, session_work
 
 logger = get_logger("worker.turn")
 
@@ -70,6 +71,7 @@ class TurnDeps:
     limiter: LlmLimiter
     bundle: PromptBundle
     context_messages: int
+    session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
     now: Callable[[], datetime] = _utc_now
@@ -77,6 +79,9 @@ class TurnDeps:
 
 async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     """Do everything that is due for the claimed user.
+
+    Replies that wait are sent first, then the user's unhandled messages are answered.
+    With no message waiting, one session that is due is closed.
 
     Returns the seconds the user should be left alone afterwards: more than 0 only
     while a reply is waiting to be sent again, because new messages queue behind it.
@@ -95,14 +100,16 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     # replies held for the closed 24-hour window may go out now, before the new one.
     async with conversations.fenced(deps.pool, claim) as (conn, _):
         waiting = await events.pending(conn, user.id, limit=MAX_EVENTS)
-        if user.status not in users.SERVED_STATUSES:  # blocked since their message came
+        served = user.status in users.SERVED_STATUSES
+        if not served:  # blocked since their message came
             await events.mark_processed(
                 conn, user.id, [e.id for e in waiting], error="user is not served"
             )
             await outbound.cancel_open(conn, user.id)
-            return 0
-        if any(e.kind == "message" for e in waiting):
+        elif any(e.kind == "message" for e in waiting):
             await outbound.release_held(conn, user.id)
+    if not served:  # their open sessions are closed without a summary
+        return await session_work.close_due_session(deps, claim)
     await outbox.send_due()
 
     async with conversations.fenced(deps.pool, claim) as (conn, _):
@@ -110,15 +117,20 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         if wait > 0:
             return wait  # WhatsApp cannot be reached right now: answers stay in order
         batch = await events.pending(conn, user.id, limit=MAX_EVENTS)
-        if not batch:
-            return 0  # only replies were due: no model call, no "read" mark
         event_ids = [e.id for e in batch]
-        await events.count_attempt(conn, event_ids)
-        inbound = await messages.by_ids(conn, [e.message_id for e in batch if e.message_id])
+        inbound: list[Inbound] = []
+        session = None
+        if batch:
+            await events.count_attempt(conn, event_ids)
+            inbound = await messages.by_ids(conn, [e.message_id for e in batch if e.message_id])
+            session = await attach_messages(conn, user.id, gap=deps.session_gap)
+    if not batch:  # no message waits: no model call, no "read" mark
+        return await session_work.close_due_session(deps, claim)
+    session_id = session.id if session else None
 
     chat = [m for m in inbound if m.type not in context.SILENT_TYPES]
     if not chat:  # only reactions and the like: nothing to answer
-        await _commit(deps, claim, event_ids, body=None)
+        await _commit(deps, claim, event_ids, body=None, session_id=session_id)
         return 0
 
     typed = "\n".join(m.text for m in chat if m.text)
@@ -153,7 +165,9 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         body, kind = outcome
         crash_points.reached("after_llm")
 
-    draft_id = await _commit(deps, claim, event_ids, body=body, kind=kind, error=error)
+    draft_id = await _commit(
+        deps, claim, event_ids, body=body, session_id=session_id, kind=kind, error=error
+    )
     crash_points.reached("after_draft")
     status = await outbox.send(draft_id) if draft_id is not None else "none"
     logger.info(
@@ -223,17 +237,23 @@ async def _commit(
     event_ids: list[int],
     *,
     body: str | None,
+    session_id: int | None,
     kind: Kind = "reply",
     error: str | None = None,
 ) -> int | None:
-    """Fenced: save the reply as a draft and mark exactly these events handled."""
+    """Fenced: save the reply as a draft and mark exactly these events handled.
+
+    The reply joins the session of the messages it answers.
+    """
     async with conversations.fenced(deps.pool, claim) as (conn, _):
         draft_id = None
         if body is not None:
             # Fixed texts are not part of the chat history the model sees.
             message_id = None
             if kind == "reply":
-                message_id = await messages.insert_reply(conn, user_id=claim.user_id, text=body)
+                message_id = await messages.insert_reply(
+                    conn, user_id=claim.user_id, text=body, session_id=session_id
+                )
             draft_id = await outbound.create_draft(
                 conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id
             )

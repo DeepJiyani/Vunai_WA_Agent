@@ -15,6 +15,7 @@ import signal
 import socket
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 
 import asyncpg
 
@@ -63,6 +64,7 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) 
         limiter=LlmLimiter(pool, settings.LLM_LIMITS),
         bundle=load_prompt("gemini", model=model),
         context_messages=settings.CONTEXT_MESSAGES,
+        session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
     )

@@ -92,6 +92,9 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_MESSAGES: int = Field(default=20, gt=0, description="Recent messages the model sees")
+    SESSION_GAP_MINUTES: int = Field(
+        default=45, gt=0, description="A longer gap between a user's messages starts a new session"
+    )
     LATE_REPLY_MINUTES: int = Field(
         default=15, gt=0, description="Older messages get a 'sorry for the delay' note"
     )

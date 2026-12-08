@@ -19,6 +19,7 @@ from app.db.pool import DATABASE_ERRORS
 from app.db.repos import conversations
 from app.db.repos.conversations import Claim, LockLost
 from app.worker.lock import RENEWALS_PER_LEASE, keep_locks
+from app.worker.session_work import CLOSE_QUIET_SECONDS
 from app.worker.wakeup import ClockWatch
 
 logger = get_logger("worker.chat")
@@ -36,6 +37,7 @@ class WorkerConfig:
     lease_seconds: int
     quiet_seconds: float
     max_wait_seconds: float
+    close_quiet_seconds: float = CLOSE_QUIET_SECONDS  # before a due session is closed
     poll_seconds: float = 1.0
     failure_cooldown_seconds: float = 5.0  # after a turn that failed, before the next try
 
@@ -127,6 +129,7 @@ class ChatWorker:
                 lease_seconds=self._config.lease_seconds,
                 quiet_seconds=self._config.quiet_seconds,
                 max_wait_seconds=self._config.max_wait_seconds,
+                close_quiet_seconds=self._config.close_quiet_seconds,
             )
         if claim is None:
             return False

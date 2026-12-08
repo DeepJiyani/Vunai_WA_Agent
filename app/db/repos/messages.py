@@ -50,13 +50,16 @@ async def insert_inbound(
     )
 
 
-async def insert_reply(conn: Connection, *, user_id: int, text: str) -> int:
-    """Save one of our replies in the history."""
+async def insert_reply(
+    conn: Connection, *, user_id: int, text: str, session_id: int | None = None
+) -> int:
+    """Save one of our replies in the history, in the session of what it answers."""
     message_id = await conn.fetchval(
-        "INSERT INTO messages (user_id, role, type, text) "
-        "VALUES ($1, 'assistant', 'text', $2) RETURNING id",
+        "INSERT INTO messages (user_id, role, type, text, session_id) "
+        "VALUES ($1, 'assistant', 'text', $2, $3) RETURNING id",
         user_id,
         text,
+        session_id,
     )
     return cast(int, message_id)
 
@@ -143,3 +146,45 @@ async def quoted_text(conn: Connection, user_id: int, wa_message_id: str) -> str
         user_id,
         wa_message_id,
     )
+
+
+@dataclass(frozen=True)
+class Unassigned:
+    """A message that has no session yet."""
+
+    id: int
+    role: Role
+    sent_at: datetime  # Meta's send time; for our replies, when the row was made
+
+
+async def without_session(conn: Connection, user_id: int) -> list[Unassigned]:
+    """The user's messages that have no session yet, oldest first."""
+    rows = await conn.fetch(
+        """
+        SELECT id, role, COALESCE(sent_at, created_at) AS sent_at
+        FROM messages
+        WHERE user_id = $1 AND session_id IS NULL
+        ORDER BY id
+        """,
+        user_id,
+    )
+    return [Unassigned(r["id"], cast(Role, r["role"]), r["sent_at"]) for r in rows]
+
+
+async def set_session(conn: Connection, message_ids: list[int], session_id: int) -> None:
+    await conn.execute(
+        "UPDATE messages SET session_id = $2 WHERE id = ANY($1::bigint[])", message_ids, session_id
+    )
+
+
+async def user_texts(conn: Connection, session_id: int) -> list[str]:
+    """What the user typed in this session, oldest first."""
+    rows = await conn.fetch(
+        """
+        SELECT text FROM messages
+        WHERE session_id = $1 AND role = 'user' AND text IS NOT NULL
+        ORDER BY id
+        """,
+        session_id,
+    )
+    return [r["text"] for r in rows]

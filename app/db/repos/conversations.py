@@ -60,14 +60,16 @@ async def claim_next(
     lease_seconds: int,
     quiet_seconds: float,
     max_wait_seconds: float,
+    close_quiet_seconds: float,
 ) -> Claim | None:
     """Claim one user who has work and whose lock is free; None if there is none.
 
     A user has work when their unhandled events are ready (they have been quiet for
     ``quiet_seconds``, or their first one is ``max_wait_seconds`` old, or it is not a
     chat message), or a reply is due to be sent, or a send in doubt is due for a
-    check. Reply work comes first; then the oldest event. The claim raises the
-    fencing token.
+    check, or a session is due to be closed and they have written nothing for
+    ``close_quiet_seconds``. Reply work comes first, then the oldest event, and
+    sessions last. The claim raises the fencing token.
     """
     row = await conn.fetchrow(
         """
@@ -84,6 +86,13 @@ async def claim_next(
             FROM outbound_messages o
             WHERE (o.status = 'draft' AND o.next_attempt_at <= now())
                OR (o.status = 'sending' AND o.check_after <= now())
+            UNION ALL
+            SELECT s.user_id, 9223372036854775807
+            FROM sessions s
+            JOIN conversations q ON q.user_id = s.user_id
+            WHERE s.closed_at IS NULL AND s.close_after <= now()
+              AND (q.last_user_message_at IS NULL
+                   OR q.last_user_message_at <= now() - make_interval(secs => $5))
         ), pick AS (
             SELECT c.user_id
             FROM conversations c
@@ -105,6 +114,7 @@ async def claim_next(
         lease_seconds,
         quiet_seconds,
         max_wait_seconds,
+        close_quiet_seconds,
     )
     return Claim(row["user_id"], row["lock_token"], lease_seconds) if row else None
 

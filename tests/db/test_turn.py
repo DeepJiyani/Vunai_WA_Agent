@@ -270,7 +270,12 @@ async def test_only_invited_numbers_reach_the_worker(
     invited = await users.invite(db, phone=PHONE)
     await incoming(worker_pool, PHONE, "kem cho")
     claim = await conversations.claim_next(
-        db, owner="test:1", lease_seconds=60, quiet_seconds=2.5, max_wait_seconds=8
+        db,
+        owner="test:1",
+        lease_seconds=60,
+        quiet_seconds=2.5,
+        max_wait_seconds=8,
+        close_quiet_seconds=120,
     )
     assert claim is not None and claim.user_id == invited.id  # the only user with work
     sender, model = FakeSender(), FakeClient(["Majama"])
@@ -362,7 +367,12 @@ async def test_an_admin_message_is_sent_by_the_worker_not_the_api(
     assert queued is not None
 
     claim = await conversations.claim_next(
-        db, owner="test:1", lease_seconds=60, quiet_seconds=2.5, max_wait_seconds=8
+        db,
+        owner="test:1",
+        lease_seconds=60,
+        quiet_seconds=2.5,
+        max_wait_seconds=8,
+        close_quiet_seconds=120,
     )
     assert claim is not None and claim.user_id == user.id
     sender, model = FakeSender(), FakeClient()

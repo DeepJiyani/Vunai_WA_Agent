@@ -69,7 +69,12 @@ class Watched:
 
 async def claim(db: asyncpg.Connection) -> Claim | None:
     return await conversations.claim_next(
-        db, owner="test:1", lease_seconds=60, quiet_seconds=2.5, max_wait_seconds=8
+        db,
+        owner="test:1",
+        lease_seconds=60,
+        quiet_seconds=2.5,
+        max_wait_seconds=8,
+        close_quiet_seconds=120,
     )
 
 
@@ -95,7 +100,12 @@ async def test_constant_typing_is_cut_off_after_the_maximum_wait(
 ) -> None:
     async def claim_with_long_waits() -> Claim | None:
         return await conversations.claim_next(
-            db, owner="test:1", lease_seconds=60, quiet_seconds=5, max_wait_seconds=20
+            db,
+            owner="test:1",
+            lease_seconds=60,
+            quiet_seconds=5,
+            max_wait_seconds=20,
+            close_quiet_seconds=120,
         )
 
     await active_user(db, PHONES[0])
