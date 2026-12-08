@@ -12,6 +12,9 @@ ROOT_TABLE = "users"
 
 ALLOWED_WITHOUT_USER: dict[str, str] = {
     "schema_migrations": "records which migrations ran; no user data",
+    "llm_calls": "model-call counters and token usage, no content; user_id is set to NULL "
+    "on delete so today's rate-limit counts stay correct",
+    "service_heartbeats": "when each service process started and was last seen; no user data",
 }
 
 _TABLES = """
