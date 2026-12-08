@@ -13,35 +13,34 @@ A production-ready, modular backend built with **FastAPI**, **Pydantic v2**, and
 
 ## Documentation Index
 
+- **[Development Plan](docs/agent_development_plan_v1.1.md)**: The approved main plan: decisions, rules, phases 0 to 12, gates and timeline.
+- **[Phase Plans](docs/phase_plans/)** and **Phase Reports** (`docs/phase_reports/`): the detailed plan and the results of each phase.
+- **[Runbook](docs/runbook.md)**: Setup, everyday commands, automatic start after a reboot, logs and troubleshooting.
+- **[LLM Limits](docs/llm_limits.md)**: Models per role, free-tier limits, smoke-test results and model-call budgets.
+- **[Meta Notes](docs/meta_notes.md)**: How WhatsApp identifies users, account state, templates.
 - **[System Architecture](docs/architecture.md)**: Layered architecture, folder structure, data flows, and health check design.
 - **[API Integrations Guide](docs/integrations.md)**: Provider configuration, environment variables, model notes, and live-test status.
 - **[Development & Deployment Guide](docs/development.md)**: Local setup, webhook tunneling (Cloudflare/ngrok), adding providers, and production readiness.
+- **[Prompt Workflow](docs/prompt_workflow.md)**: How the Claude, GPT and Gemini conversation prompts are organised, tested and refined.
+- **[Bot Behaviour Spec](docs/bot_behaviour_spec.md)**: The rules every bot prompt must follow (language, tone, safety).
 
 ---
 
 ## Quick Start (Local Development)
 
-### 1. Prerequisites
-- Python `>= 3.10`
-- [uv](https://docs.astral.sh/uv/) package manager
+Needs Python 3.11+, [uv](https://docs.astral.sh/uv/) and Docker Desktop. Full details and recovery steps: [Runbook](docs/runbook.md).
 
-### 2. Environment Configuration
-Copy `.env.example` to `.env`:
 ```powershell
-cp .env.example .env
-```
-Update `.env` with your API credentials (`Meta`, `OpenAI`, `Gemini`, `OpenRouter`, `NVIDIA NIM`, `Anthropic`).
-
-### 3. Install Dependencies
-```powershell
+cp .env.example .env                    # then fill in the Meta and Gemini values
 uv sync
+uv run python -m scripts.init_env       # local database password and admin key
+docker compose up -d --wait             # PostgreSQL 18 with pgvector
+uv run python -m app.db.migrate
+scripts\check.ps1                       # lint, format, types, all tests
+scripts\dev.ps1                         # API (auto-reload) and worker in their own windows
 ```
 
-### 4. Run Development Server
-```powershell
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive Swagger UI documentation.
+Interactive docs at `/docs` exist only with `DOCS_ENABLED=true` in `.env`.
 
 ---
 
@@ -49,15 +48,18 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive Sw
 
 All JSON endpoints return a consistent `StandardResponse[T]` envelope (`success`, `data`, `error`, `timestamp`).
 
+**Admin routes** (sending a WhatsApp message, calling a model, health details) need the header `X-Admin-Key` with the `ADMIN_API_KEY` from `.env`; without it they answer `401 ADMIN_KEY_REQUIRED`. Only the webhook path is published through the Cloudflare tunnel.
+
 ### 1. Health Check (`GET /api/v1/health`)
-Checks configuration status (`configured`) and, optionally, live connectivity (`?check_connectivity=true`).
+Without the admin key: `{"status": "healthy", "version": "0.1.0"}` only. With it: environment and each provider's configuration, and live connectivity with `?check_connectivity=true` (admin only, because it makes outbound calls).
 
 **Request:**
 ```http
-GET /api/v1/health?check_connectivity=false
+GET /api/v1/health
+X-Admin-Key: <ADMIN_API_KEY>
 ```
 
-**Response (`200 OK`):**
+**Response (`200 OK`, with the admin key):**
 ```json
 {
   "success": true,
@@ -79,7 +81,7 @@ GET /api/v1/health?check_connectivity=false
 }
 ```
 
-### 2. AI Text Generation (`POST /api/v1/ai/{provider}/generate`)
+### 2. AI Text Generation (`POST /api/v1/ai/{provider}/generate`, admin only)
 Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `claude` (alias: `anthropic`).
 
 **Request:**
@@ -107,7 +109,7 @@ Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `
 }
 ```
 
-### 3. Send WhatsApp Text Message (`POST /api/v1/whatsapp/messages/text`)
+### 3. Send WhatsApp Text Message (`POST /api/v1/whatsapp/messages/text`, admin only)
 **Request:**
 ```json
 {
@@ -134,17 +136,14 @@ Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `
 
 ### 4. WhatsApp Webhook Verification & Events
 - **`GET /api/v1/whatsapp/webhook`**: Verifies `hub.mode=subscribe` and `hub.verify_token`, returning `hub.challenge` as `text/plain`.
-- **`POST /api/v1/whatsapp/webhook`**: Verifies `X-Hub-Signature-256` HMAC-SHA256 signature (when `WHATSAPP_APP_SECRET` is configured) and validates incoming Meta webhook payloads.
+- **`POST /api/v1/whatsapp/webhook`**: Always verifies the `X-Hub-Signature-256` HMAC-SHA256 signature (403 if missing or wrong; the app refuses to start without `WHATSAPP_APP_SECRET`). A signed body that is not usable JSON is answered with 200 and ignored, so Meta does not retry it. Message IDs are logged; message text never is.
 
 ---
 
 ## Testing & Quality Assurance
 
-All unit and integration tests run with mocked API responses (no live keys required):
-
 ```powershell
-uv run pytest -v
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
+scripts\check.ps1
 ```
+
+Runs ruff, the format check, pyright and every test. Unit and route tests use mocked APIs and need no keys; the database tests in `tests/db/` run against the `wa_agent_test` database in Docker, each in a throwaway schema.

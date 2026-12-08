@@ -6,71 +6,45 @@ This guide covers local development, automated testing, webhook tunneling, exten
 
 ## 1. Local Development Setup
 
-### Prerequisites
-- **Python**: `>= 3.10` (verified on Python 3.14.6)
-- **UV (Astral)**: Package and virtual environment manager (`pip install uv` or via official installer)
-- **Git**: Version control
+Follow the [Runbook](runbook.md), section 1. In short:
 
-### Installation
 ```powershell
-# 1. Copy environment template
 cp .env.example .env
-
-# 2. Install dependencies and create .venv
 uv sync
+uv run python -m scripts.init_env
+docker compose up -d --wait
+uv run python -m app.db.migrate
+scripts\dev.ps1
 ```
 
-### Running the Server
-```powershell
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-- **Swagger UI**: `http://127.0.0.1:8000/docs`
-- **ReDoc**: `http://127.0.0.1:8000/redoc`
-- **OpenAPI JSON**: `http://127.0.0.1:8000/openapi.json`
+`scripts\dev.ps1` opens the API (`uvicorn --reload` on `127.0.0.1:8000`) and the worker in their own windows. Interactive docs (`/docs`, `/redoc`, `/openapi.json`) exist only when `DOCS_ENABLED=true`.
 
 ---
 
 ## 2. Testing & Quality Checks
 
-All automated tests use mocked responses and **do not require live API keys**.
-
 ```powershell
-# Run full test suite
-uv run pytest -v
-
-# Run Ruff linter
-uv run ruff check .
-
-# Run Ruff formatting check
-uv run ruff format --check .
-
-# Run Pyright static type checker
-uv run pyright
+scripts\check.ps1
 ```
+
+It runs `ruff check`, `ruff format --check`, `pyright`, starts Postgres if needed and runs `pytest`, stopping at the first failure.
+
+- `tests/unit/` and `tests/integration/` use mocked APIs and need no keys. Each route test gets its own app from the `app` fixture in `tests/conftest.py`; admin routes need `headers=ADMIN_HEADERS`.
+- `tests/db/` runs against the `wa_agent_test` database (never anything else) in a throwaway schema per test. If Postgres is not running these tests fail with a hint; they are never skipped.
+- New tables must be deleted with their user: `tests/db/test_table_convention.py` fails otherwise.
 
 ---
 
-## 3. Local Webhook Testing (Cloudflare Tunnel / ngrok)
+## 3. Webhook and Tunnel
 
-Meta WhatsApp Cloud API requires a publicly reachable **HTTPS** URL for webhook verification (`GET /api/v1/whatsapp/webhook`) and event delivery (`POST /api/v1/whatsapp/webhook`).
+The webhook is public at `https://chat.vunarc.com/api/v1/whatsapp/webhook` through a named Cloudflare tunnel in the company's Cloudflare account. The tunnel publishes **only that path**; everything else returns 404 at Cloudflare. The `cloudflared` Windows service on this PC runs it. Tunnel settings are changed by the account owner; see the Phase 0 plan, section 3.9.
 
-### Using Cloudflare Tunnel (`cloudflared`)
-```powershell
-cloudflared tunnel --url http://127.0.0.1:8000
-```
+Meta App Dashboard → WhatsApp → Configuration → Webhook:
+- Callback URL: `https://chat.vunarc.com/api/v1/whatsapp/webhook`
+- Verify token: `WHATSAPP_VERIFY_TOKEN` from `.env`
+- Subscribed field: `messages`
 
-### Using ngrok
-```powershell
-ngrok http 8000
-```
-
-### Meta App Dashboard Configuration
-1. Copy the generated `https://<tunnel-domain>` URL.
-2. In Meta App Dashboard &rarr; **WhatsApp** &rarr; **Configuration** &rarr; **Webhook**:
-   - **Callback URL**: `https://<tunnel-domain>/api/v1/whatsapp/webhook`
-   - **Verify Token**: Must match `WHATSAPP_VERIFY_TOKEN` in `.env`.
-3. Click **Verify and Save** (triggers `GET /api/v1/whatsapp/webhook`).
-4. Subscribe to `messages` webhook fields.
+The WhatsApp Business Account must also list the app in `subscribed_apps` (see [Meta Notes](meta_notes.md)).
 
 ---
 
@@ -84,20 +58,11 @@ ngrok http 8000
 
 ---
 
-## 5. Production Deployment Readiness
+## 5. Before Real Users
 
-Before deploying to a production environment, verify the following prerequisites:
+Deployment to a server, backups, monitoring and the switch away from the free Gemini tier are Phase 11 of the development plan. What already holds today:
 
-### Required Production Environment Variables
-- `ENVIRONMENT=production` (prevents raw exception details from appearing in HTTP 500 responses)
-- `HOST=0.0.0.0` and `PORT=8000` (or reverse-proxy port)
-- `LOG_LEVEL=INFO`
-- `META_ACCESS_TOKEN`, `META_GRAPH_API_VERSION`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCOUNT_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`
-- Active AI provider keys and verified model IDs (`OPENAI_API_KEY` / `OPENAI_DEFAULT_MODEL`, `GEMINI_API_KEY` / `GEMINI_DEFAULT_MODEL`, `OPENROUTER_API_KEY` / `OPENROUTER_DEFAULT_MODEL`, `NVIDIA_API_KEY` / `NVIDIA_NIM_DEFAULT_MODEL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_DEFAULT_MODEL`)
-
-### Infrastructure & Security Checklist
-- **HTTPS / TLS Termination**: Required by Meta for all webhook endpoints. Terminate TLS at your load balancer, reverse proxy (Nginx, Caddy, Cloudflare), or cloud platform.
-- **Public Webhook URL**: Stable domain pointing to `/api/v1/whatsapp/webhook`.
-- **Enforce `WHATSAPP_APP_SECRET`**: Ensure `WHATSAPP_APP_SECRET` is always set in production so `X-Hub-Signature-256` HMAC verification is enforced on every `POST /webhook` request.
-- **Restrict CORS**: Update `allow_origins=["*"]` in `app/main.py` to your trusted frontend/dashboard domains before public deployment.
-- **Process Management**: Run Uvicorn behind a process manager or multiple workers (e.g., `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4`).
+- The API and worker refuse to start without `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `DATABASE_URL` (unless `ENVIRONMENT=testing`), and while a migration is pending.
+- Every webhook POST is signature-checked; admin routes need `X-Admin-Key`; there is no CORS; docs are off by default.
+- Logs redact keys and tokens and never contain message text.
+- Set `ENVIRONMENT=production` on a server so error responses carry no exception details.
