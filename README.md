@@ -38,6 +38,7 @@ docker compose up -d --wait             # PostgreSQL 18 with pgvector
 uv run python -m app.db.migrate
 scripts\check.ps1                       # lint, format, types, all tests
 scripts\dev.ps1                         # API (auto-reload) and worker in their own windows
+uv run python -m scripts.add_user --phone 9198XXXXXXXX   # invite a number: only invited numbers are answered
 ```
 
 Interactive docs at `/docs` exist only with `DOCS_ENABLED=true` in `.env`.
@@ -109,34 +110,30 @@ Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `
 }
 ```
 
-### 3. Send WhatsApp Text Message (`POST /api/v1/whatsapp/messages/text`, admin only)
+### 3. Queue a WhatsApp Text Message (`POST /api/v1/whatsapp/messages/text`, admin only)
+The API does not send. It queues the text for an invited or active user and the worker sends it, like any reply. A recipient who is not an invited user gets `404 USER_NOT_INVITED`.
+
 **Request:**
 ```json
 {
-  "recipient": "+15551234567",
-  "message": "Hello from WhatsApp Cloud API Backend!",
-  "preview_url": false
+  "recipient": "+919800000000",
+  "message": "Hello from the admin."
 }
 ```
 
-**Response (`200 OK`):**
+**Response (`202 Accepted`):**
 ```json
 {
   "success": true,
-  "data": {
-    "messaging_product": "whatsapp",
-    "message_id": "wamid.HBgL...",
-    "recipient": "15551234567",
-    "status": "accepted"
-  },
+  "data": { "outbound_id": 42, "status": "queued" },
   "error": null,
-  "timestamp": "2026-11-25T14:00:00Z"
+  "timestamp": "2026-12-09T14:00:00Z"
 }
 ```
 
 ### 4. WhatsApp Webhook Verification & Events
 - **`GET /api/v1/whatsapp/webhook`**: Verifies `hub.mode=subscribe` and `hub.verify_token`, returning `hub.challenge` as `text/plain`.
-- **`POST /api/v1/whatsapp/webhook`**: Always verifies the `X-Hub-Signature-256` HMAC-SHA256 signature (403 if missing or wrong; the app refuses to start without `WHATSAPP_APP_SECRET`). A signed body that is not usable JSON is answered with 200 and ignored, so Meta does not retry it. Message IDs are logged; message text never is.
+- **`POST /api/v1/whatsapp/webhook`**: Always verifies the `X-Hub-Signature-256` HMAC-SHA256 signature (403 if missing or wrong; the app refuses to start without `WHATSAPP_APP_SECRET`). A signed body that is not usable JSON is answered with 200 and ignored, so Meta does not retry it. Each message and status is saved in its own transaction (503 if the database cannot save, so Meta retries); the worker process answers. Only invited numbers are served: a message from anyone else is ignored and leaves no trace. Message IDs are logged; message text never is.
 
 ---
 
@@ -146,4 +143,4 @@ Supported `{provider}` values: `openai`, `gemini`, `openrouter`, `nvidia_nim`, `
 scripts\check.ps1
 ```
 
-Runs ruff, the format check, pyright and every test. Unit and route tests use mocked APIs and need no keys; the database tests in `tests/db/` run against the `wa_agent_test` database in Docker, each in a throwaway schema.
+Runs ruff, the format check, pyright and every test. Unit and route tests use mocked APIs and need no keys; the database tests in `tests/db/` run against the `wa_agent_test` database in Docker, each in a throwaway schema. They include crash tests that start the real worker as a separate process against a stand-in Meta server.

@@ -30,24 +30,32 @@ This document describes the layered architecture, module responsibilities, data 
 ├── docs/                            # Plans, phase plans and reports, runbook, notes
 ├── app/
 │   ├── main.py                      # API process: app factory, lifespan, error handlers
-│   ├── worker_main.py               # Worker process (Phase 0: starts, checks, stays up)
-│   ├── bootstrap.py                 # Builds the shared clients once per process
+│   ├── worker_main.py               # Worker process: chat worker + jobs loop
+│   ├── bootstrap.py                 # Builds the API's shared clients once
 │   ├── db/
 │   │   ├── pool.py                  # asyncpg pool (UTC, json/jsonb codecs)
+│   │   ├── repos/                   # One file per table, plain SQL
 │   │   ├── migrate.py               # Migration runner: python -m app.db.migrate
 │   │   └── migrations/NNN_name.sql  # Plain SQL migrations, applied once each, in order
-│   ├── bot/                         # Prompts, language and turn hints, chat session
+│   ├── bot/                         # Prompts, hints, reply.py (one model attempt),
+│   │                                #   cleanup.py, context.py (history for a turn)
+│   ├── messaging/                   # parse.py (webhook items), inbound.py (save),
+│   │                                #   outbound.py (send protocol), fallbacks.py
+│   ├── worker/                      # chat_worker.py (claim loop), turn.py (one turn),
+│   │                                #   lock.py, wakeup.py, model_call.py, supervisor.py
+│   ├── scheduler/                   # jobs_loop.py, handlers.py (housekeeping)
 │   ├── core/
 │   │   ├── config.py                # Pydantic Settings (env loading & computed properties)
 │   │   ├── constants.py             # Immutable constants, prefixes, timeouts, base URLs
 │   │   ├── exceptions.py            # Domain exception hierarchy mapped to HTTP status codes
 │   │   ├── logging.py               # Logging with RedactingFilter, optional rotating file
 │   │   ├── security.py              # Meta signature check, admin-key comparison
-│   │   └── startup_checks.py        # Config guards run when a process starts
+│   │   ├── startup_checks.py        # Config guards run when a process starts
+│   │   └── crash_points.py          # --crash-at points for recovery tests (development)
 │   ├── schemas/
 │   │   ├── common.py                # StandardResponse[T], ErrorDetail, HealthData, ProviderHealth
 │   │   ├── ai.py                    # AIGenerateRequest, AIGenerateResponse
-│   │   └── whatsapp.py              # SendTextMessageRequest, SendMessageResponse, Webhook models
+│   │   └── whatsapp.py              # SendTextMessageRequest, QueuedMessageResponse, Webhook models
 │   ├── integrations/
 │   │   ├── base.py                  # BaseAIClient ABC and AIGenerationResult dataclass
 │   │   ├── openai_client.py         # OpenAI AsyncOpenAI client
@@ -55,11 +63,14 @@ This document describes the layered architecture, module responsibilities, data 
 │   │   ├── openrouter_client.py     # OpenRouter async HTTPX client
 │   │   ├── nvidia_nim_client.py     # NVIDIA NIM OpenAI-compatible AsyncOpenAI client
 │   │   ├── claude_client.py         # Anthropic Claude AsyncAnthropic client
-│   │   ├── throttle.py              # Rate limiter and retries for provider calls
-│   │   └── whatsapp_client.py       # Meta WhatsApp Cloud API client (shared HTTPX client)
+│   │   ├── fake_client.py           # Scripted model for tests and local runs
+│   │   ├── throttle.py              # Retries for provider calls
+│   │   ├── llm_limiter.py           # Shared model-call limiter in Postgres
+│   │   ├── http.py                  # The shared HTTPX client and its timeouts
+│   │   └── whatsapp_client.py       # Meta Cloud API: send_text outcomes, mark_read, dry run
 │   ├── services/
 │   │   ├── ai_service.py            # Direct provider resolution and concurrent health probes
-│   │   └── whatsapp_service.py      # WhatsApp message dispatch and webhook delegation
+│   │   └── whatsapp_service.py      # Webhook handshake and connection check
 │   ├── api/
 │   │   ├── router.py                # Aggregates v1 routers under /api/v1
 │   │   ├── dependencies.py          # Settings, shared services, admin-key check
@@ -75,7 +86,9 @@ This document describes the layered architecture, module responsibilities, data 
     ├── conftest.py                  # mock settings, a fresh app per test, ADMIN_HEADERS
     ├── unit/                        # Isolated unit tests
     ├── integration/                 # FastAPI route tests with dependency overrides
-    ├── db/                          # Real Postgres tests (wa_agent_test, throwaway schemas)
+    ├── db/                          # Real Postgres tests (wa_agent_test, throwaway schemas),
+    │                                #   including crash tests that run the worker as a process
+    ├── support/                     # Fake WhatsApp, fake Meta server, worker process runner
     └── fixtures/                    # Sample webhook bodies
 ```
 
@@ -87,7 +100,7 @@ This document describes the layered architecture, module responsibilities, data 
 2. **Validation** is performed automatically by Pydantic v2 schemas (`app/schemas/*`). Validation errors return HTTP `422` wrapped in `StandardResponse`.
 3. **Dependency Injection** (`app/api/dependencies.py`) provides `Settings`, `AIService`, or `WhatsAppService`.
 4. **Service Layer** (`app/services/*`) resolves the requested provider (no fallback) or delegates WhatsApp operations.
-5. **Integration Layer** (`app/integrations/*`) executes async calls to external APIs, normalizes outputs into `AIGenerationResult` or `SendMessageResponse`, and maps SDK/HTTP errors to domain exceptions (`app/core/exceptions.py`).
+5. **Integration Layer** (`app/integrations/*`) executes async calls to external APIs, normalizes outputs into `AIGenerationResult`, and maps SDK/HTTP errors to domain exceptions (`app/core/exceptions.py`). A WhatsApp send returns an outcome (`Accepted`, `NotSent`, `Rejected`, `Doubtful`) and never raises.
 6. **Global Exception Handlers** in `app/main.py` catch `AppException` and return a consistent `StandardResponse` JSON envelope.
 
 ---
@@ -97,3 +110,31 @@ This document describes the layered architecture, module responsibilities, data 
 Without the admin key, `GET /api/v1/health` returns only `status` and `version`. With the `X-Admin-Key` header it separates configuration state from live reachability:
 - **Default (`check_connectivity=false`)**: Zero external network calls. Reports `configured: true/false`, `connected: null`, and `status: "ready" | "not_configured"`.
 - **Active Probe (`check_connectivity=true`, admin only)**: Executes lightweight concurrent probes across all providers (`check_connection()`), updating `connected: true/false` and `status: "connected" | "unreachable" | "not_configured"`.
+
+---
+
+## 5. How a WhatsApp message is answered (Phase 1)
+
+Two processes share one Postgres database. The **API** only saves what Meta sends; the **worker** answers. The detailed design is in [the Phase 1 plan](phase_plans/phase_1.md), section 3.
+
+1. **The API saves it** (`app/messaging/inbound.py`). After the signature check, each message is saved in its own short transaction: the message row (a duplicate stops here), an inbox event, the time of the user's last message, and a `pg_notify` to wake the worker. A message from a number that is not invited is ignored and leaves no trace. If the database cannot save, the answer is 503 and Meta sends the message again.
+2. **The worker claims the user** (`app/worker/chat_worker.py`, `app/db/repos/conversations.py`). A user is claimed once they have been quiet for 2.5 seconds (or 8 seconds after their first unanswered message), so a burst of messages gets one reply. The claim takes the user's lock: a 60-second lease, renewed every 15 seconds, plus a fencing token that is raised on every claim. Up to four users are served at once; one user is never in two turns.
+3. **The turn runs** (`app/worker/turn.py`). It sends any reply that is still waiting, loads the unhandled events, marks the newest message as read, builds the history (`app/bot/context.py`) and asks the model, at most three times, through the shared limiter (`app/integrations/llm_limiter.py`). If the model cannot answer, the user gets a fixed message in their language (`app/messaging/fallbacks.py`).
+4. **The reply is saved before it is sent.** One transaction saves the reply, an outbound draft, and marks exactly the loaded events as handled.
+5. **The reply is sent** (`app/messaging/outbound.py`): `draft → sending → sent → delivered → read`. Moving to `sending` happens in a fenced transaction that also checks the 24-hour window. The outcome of the call to Meta is recorded without the fence, because the message is out or not whoever holds the lock.
+6. **Status updates** from Meta are matched by message ID or by our own reference (`ob:<id>:<attempt>:<nonce>`), which Meta returns with every status.
+
+**Rules that keep it correct**
+
+| Rule | How it is enforced |
+|---|---|
+| The webhook never calls the model | The API process has no chat code path; it only writes rows |
+| Only the lock holder writes for a user | Every such transaction starts with `conversations.fence`: an `UPDATE ... WHERE lock_token = $2`. No row back means another worker took over, and the transaction rolls back |
+| Only the worker sends | The admin send route queues a draft; jobs add inbox events; neither calls Meta |
+| A crash never loses or doubles a reply | The draft and the handled events commit together. A `sending` row always has a time at which it is looked at again (`check_after`). A send in doubt is retried once, and only when no status update came although the API was up to receive it |
+| A bad message cannot eat the quota | An event gets three turns; then the user gets the fixed "couldn't reply" message and the event is closed |
+| One worker per PC | A Postgres advisory lock held on the worker's LISTEN connection. At start, the worker frees locks its dead predecessor left behind |
+
+**The jobs loop** (`app/scheduler/`) runs timed work from the `jobs` table with retries. A job never sends a message; one that concerns a user adds an inbox event in the transaction that marks the job done. Phase 1 has one job: daily housekeeping of the model-call records.
+
+**The model-call limiter** counts every call in `llm_calls`, per model, against the free-tier limits per minute and per day (the quota day starts at midnight Pacific time). Chat may use the whole limit; evals stop at 70% of the day and leave two calls a minute free, so an eval run cannot silence the chat.

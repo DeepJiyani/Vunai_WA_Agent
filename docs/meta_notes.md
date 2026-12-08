@@ -18,10 +18,12 @@ Checked 8 December 2026. **Source: third-party guides; Meta's own page was not f
 |---|---|
 | `users` table (Phase 1) | Our own ID as primary key. Phone number and Meta `user_id` (BSUID) as two separate, nullable, unique columns, as the main plan says. Match an incoming message by BSUID first, then phone number, and fill in whichever is missing |
 | Webhook schema (Phase 1) | `from`, `wa_id` and `recipient_id` become optional; `user_id`, `parent_user_id` and `recipient_user_id` are added. Today a message without `from` fails validation and is ignored (answered 200 and logged), so nothing crashes, but the message would be lost |
-| Access check (Phase 1) | Invitations (`scripts/add_user.py`) are by phone number. A username-only user cannot be matched until they have written once with a phone number present; handle as "unknown number" |
+| Access check (Phase 1) | Invitations (`scripts/add_user.py`) are by phone number. A username-only user cannot be matched until they have written once with a phone number present; until then they are ignored like any number that is not invited (decision D2) |
 | Sending | By phone number for now; revisit when sending by BSUID is confirmed |
 
-**First thing to do when the tunnel works:** save one real incoming webhook body (with the message text removed) to `tests/fixtures/` and check which of these fields Meta actually sends to us.
+**As built in Phase 1:** `from`, `wa_id` and `recipient_id` are optional and `user_id` is read from both the message and its contact. When a message carries a BSUID it is stored in `users.wa_user_id`; a user is matched by BSUID first, then by phone.
+
+**Checked with the first real chat (8 December 2026, 7:28 PM IST):** for a normal user (no username) Meta sent us **both** the phone number and a BSUID, and both are now stored for that user. A username-only user has not been seen yet. Check again any time with `SELECT phone IS NOT NULL AS has_phone, wa_user_id IS NOT NULL AS has_bsuid FROM users;`.
 
 Sources:
 - [Twilio changelog: WhatsApp usernames and BSUID](https://www.twilio.com/en-us/changelog/whatsapp-usernames--new-business-scoped-user-id--bsuid--field-re)
@@ -38,6 +40,19 @@ Sources:
 | App webhook | `https://chat.vunarc.com/api/v1/whatsapp/webhook`, `messages` field subscribed |
 | WhatsApp Business Account → app subscription | Added on 8 December 2026 with `POST /<WABA_ID>/subscribed_apps` (it was empty before, so Meta sent no message events). Undo: `DELETE` on the same address |
 | Payment method | Not checked yet (needed for templates outside the 24-hour window) |
+
+### Read marks and the typing indicator
+
+Checked 8 December 2026 on Graph API v22.0 with a real message: one request to `/<PHONE_NUMBER_ID>/messages` with `status: "read"`, the message ID and `typing_indicator: {"type": "text"}` is accepted. The user sees blue ticks and "typing" until our reply arrives.
+
+### What a reply takes (first real chat)
+
+| Step | First message | Second message |
+|---|---|---|
+| Meta delivers the user's message to our webhook | 4 s | 2 s |
+| Wait until the user has been quiet (2.5 s), then start | about 3.5 s | about 3.5 s |
+| Gemini call (`gemini-3.5-flash-lite`) | 10.5 s (first call after a start) | 2.9 s |
+| Our reply reaches status `read` | 4 s later | 3 s later |
 
 ## 3. Templates
 
