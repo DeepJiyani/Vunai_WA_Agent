@@ -67,6 +67,20 @@ async def newest(conn: Connection, user_id: int) -> Session | None:
     return _session(row) if row else None
 
 
+async def latest_summarised(conn: Connection, user_id: int) -> Session | None:
+    """The user's last closed session that has a summary."""
+    row = await conn.fetchrow(
+        f"""
+        SELECT {_COLUMNS} FROM sessions
+        WHERE user_id = $1 AND closed_at IS NOT NULL AND summary IS NOT NULL
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        user_id,
+    )
+    return _session(row) if row else None
+
+
 async def extend(
     conn: Connection, session_id: int, *, last_message_at: datetime, close_after: datetime
 ) -> None:

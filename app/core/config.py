@@ -91,7 +91,9 @@ class Settings(BaseSettings):
         default=8.0, ge=0, description="...or this long after their first unanswered message"
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
-    CONTEXT_MESSAGES: int = Field(default=20, gt=0, description="Recent messages the model sees")
+    CONTEXT_TOKEN_BUDGET: int = Field(
+        default=6000, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+    )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
     )

@@ -7,6 +7,8 @@ from typing import Any, Literal, cast
 from app.db.pool import Connection
 
 Role = Literal["user", "assistant"]
+# More rows than any token budget holds; the context builder picks from them.
+HISTORY_ROWS = 400
 
 
 @dataclass(frozen=True)
@@ -64,13 +66,15 @@ async def insert_reply(
     return cast(int, message_id)
 
 
-async def recent_history(
-    conn: Connection, user_id: int, *, limit: int, up_to_id: int | None = None
+async def open_history(
+    conn: Connection, user_id: int, *, up_to_id: int | None = None, limit: int = HISTORY_ROWS
 ) -> list[HistoryMessage]:
-    """The latest ``limit`` messages, oldest first; none of the user's after ``up_to_id``.
+    """The messages that are not summarised yet, oldest first: those of the user's
+    open sessions, after the point up to which a session was folded.
 
-    A turn passes its newest message as ``up_to_id``: what the user wrote after the
-    turn began belongs to the next turn.
+    At most the latest ``limit``, and none of the user's after ``up_to_id``: a turn
+    passes its newest message, because what the user wrote after the turn began
+    belongs to the next turn.
 
     Our replies that never reached the user (failed, held, unknown, or not sent yet)
     are left out, so the model does not think it said them.
@@ -80,7 +84,10 @@ async def recent_history(
         SELECT * FROM (
             SELECT m.id, m.role, m.type, m.text, m.reply_to_wa_id, m.sent_at, m.created_at
             FROM messages m
+            JOIN sessions s ON s.id = m.session_id
             WHERE m.user_id = $1
+              AND s.closed_at IS NULL
+              AND (s.folded_through_id IS NULL OR m.id > s.folded_through_id)
               AND ($3::bigint IS NULL OR m.id <= $3 OR m.role = 'assistant')
               AND (m.role = 'user' OR EXISTS (
                     SELECT 1 FROM outbound_messages o

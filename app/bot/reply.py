@@ -59,12 +59,14 @@ async def generate_reply(
     *,
     now: datetime,
     turn_hint: str,
+    memory: str = "",
 ) -> BotReply:
     """Ask the model once for the reply to ``history``, which ends with the user's turn.
 
     Args:
         now: The time the prompt shows the model.
         turn_hint: This turn's notes (``build_turn_hint`` plus any extras).
+        memory: The "what you remember" block (``context.build_context``), if any.
 
     Raises:
         ReplyFailure: a safety filter blocked it, it was cut off, nothing was left
@@ -73,7 +75,7 @@ async def generate_reply(
     """
     started = time.perf_counter()
     result = await client.generate_chat(
-        system=bundle.render(now=now, turn_hint=turn_hint),
+        system=bundle.render(now=now, turn_hint=turn_hint, memory=memory),
         messages=list(history),
         options=bundle.settings.to_chat_options(),
     )

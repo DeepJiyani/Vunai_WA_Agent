@@ -21,10 +21,11 @@ from app.bot.reply import generate_reply
 from app.core import crash_points
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
-from app.db.repos import conversations, events, messages, outbound, users
+from app.db.repos import conversations, events, messages, outbound, sessions, users
 from app.db.repos.conversations import Claim
 from app.db.repos.messages import Inbound
 from app.db.repos.outbound import Kind
+from app.db.repos.sessions import Session
 from app.db.repos.users import User
 from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_day
@@ -70,7 +71,7 @@ class TurnDeps:
     model: BaseAIClient
     limiter: LlmLimiter
     bundle: PromptBundle
-    context_messages: int
+    context_token_budget: int  # the whole input of one chat call
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
@@ -150,7 +151,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         # The read mark and "typing" go out while the model works, not before it.
         read = asyncio.ensure_future(deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=True))
         try:
-            outcome = await _model_reply(deps, user, chat, typed, language, earlier_turns)
+            outcome = await _model_reply(deps, user, chat, typed, language, earlier_turns, session)
             await read
         finally:
             read.cancel()  # only matters if the turn was stopped meanwhile
@@ -188,6 +189,7 @@ async def _model_reply(
     typed: str,
     language: users.Language,
     earlier_turns: int,
+    session: Session | None,
 ) -> tuple[str, Kind] | RetryLater:
     """The model's reply, a fixed text if it cannot give one, or "try again later".
 
@@ -196,14 +198,26 @@ async def _model_reply(
     """
     latest = chat[-1]
     async with deps.pool.acquire() as conn:
-        rows = await messages.recent_history(
-            conn, user.id, limit=deps.context_messages, up_to_id=latest.id
-        )
+        rows = await messages.open_history(conn, user.id, up_to_id=latest.id)
+        previous = await sessions.latest_summarised(conn, user.id)
         quoted = None
         if latest.reply_to_wa_id:
             quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
-    history = context.build_history(rows, answering={m.id for m in chat})
     now = deps.now()
+    remembered = context.MemoryView(
+        previous_summary=previous.summary if previous else None,
+        previous_ended_at=previous.last_message_at if previous else None,
+        rolling_summary=session.rolling_summary if session else None,
+    )
+    built = context.build_context(
+        rows,
+        {m.id for m in chat},
+        remembered,
+        deps.bundle,
+        budget=deps.context_token_budget,
+        now=now,
+    )
+    history = built.history
     notes = context.turn_notes(
         history,
         typed,
@@ -215,7 +229,9 @@ async def _model_reply(
     client = model_call.chat_client(deps.model, deps.limiter, user.id)
     try:
         reply = await model_call.reply_with_retries(
-            lambda: generate_reply(client, deps.bundle, history, now=now, turn_hint=notes),
+            lambda: generate_reply(
+                client, deps.bundle, history, now=now, turn_hint=notes, memory=built.memory_block
+            ),
             attempts=model_call.MODEL_ATTEMPTS if earlier_turns == 0 else 1,
         )
     except DailyQuotaExhausted as exc:

@@ -1,10 +1,13 @@
 """Unit tests for prompt loading, rendering and versioning."""
 
+import shutil
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
+from app.bot import prompt_loader
 from app.bot.prompt_loader import (
     IST,
     SUPPORTED_PROVIDERS,
@@ -79,3 +82,71 @@ def test_version_changes_with_static_inputs() -> None:
 def test_format_now_converts_to_ist() -> None:
     utc_noon = datetime.fromisoformat("2026-11-28T12:00:00+00:00")
     assert format_now(utc_noon) == "Saturday, 28 November 2026, 5:30 PM IST"
+
+
+# --- the memory block (U8) -------------------------------------------------------------
+
+MEMORY = {
+    "{profile}": "- Name is Meera",
+    "{memories}": "- Sister lives in Rajkot",
+    "{gap}": "3 hours",
+    "{previous_summary}": "Talked about the exam.",
+    "{rolling_summary}": "Earlier: the trip.",
+}
+
+
+def test_memory_md_is_optional() -> None:
+    assert load_prompt("gemini").memory_template
+    for provider in ("claude", "openai"):
+        bundle = load_prompt(provider)
+        assert bundle.memory_template == ""
+        assert bundle.render_memory(MEMORY) == ""
+
+
+def test_the_memory_block_comes_before_this_turn_and_leaves_the_fixed_part_alone() -> None:
+    bundle = load_prompt("gemini")
+    block = bundle.render_memory(MEMORY)
+    plain = bundle.render(NOW, "HINT-TEXT")
+    with_memory = bundle.render(NOW, "HINT-TEXT", memory=block)
+
+    assert with_memory.fixed == plain.fixed  # byte for byte: the provider's cache still hits
+    assert with_memory.per_turn.startswith("WHAT YOU REMEMBER")
+    assert with_memory.per_turn.endswith(plain.per_turn)  # the notes for the turn stay last
+    assert with_memory.per_turn.index("Sister lives in Rajkot") < with_memory.per_turn.index(
+        "THIS TURN"
+    )
+    assert bundle.render(NOW, "HINT-TEXT", memory="").per_turn == plain.per_turn
+
+
+def test_a_memory_paragraph_without_a_value_is_left_out() -> None:
+    bundle = load_prompt("gemini")
+    full = bundle.render_memory(MEMORY)
+    assert "{" not in full and "" not in full.splitlines()  # no placeholders, no blank lines
+    assert "Previous conversation, 3 hours ago: Talked about the exam." in full
+
+    only_profile = bundle.render_memory({"{profile}": "- Name is Meera"})
+    assert only_profile.splitlines()[0] == "WHAT YOU REMEMBER"
+    assert only_profile.splitlines()[-2:] == ["About them:", "- Name is Meera"]
+    assert "May matter now" not in only_profile and "Previous conversation" not in only_profile
+
+    no_gap = {**MEMORY, "{gap}": ""}
+    assert "Previous conversation" not in bundle.render_memory(no_gap)
+    assert bundle.render_memory({}) == ""
+    assert bundle.render_memory({"{profile}": "   "}) == ""
+
+
+def test_the_version_changes_with_memory_md() -> None:
+    gemini = load_prompt("gemini")
+    assert replace(gemini, memory_template=gemini.memory_template + " ").version != gemini.version
+    assert replace(gemini, memory_template="").version != gemini.version
+
+
+def test_memory_md_must_have_every_placeholder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shutil.copytree(prompt_loader.PROMPTS_DIR, tmp_path / "prompts")
+    memory = tmp_path / "prompts" / "gemini" / "memory.md"
+    memory.write_text(memory.read_text(encoding="utf-8").replace("{gap}", "some time"), "utf-8")
+    monkeypatch.setattr(prompt_loader, "PROMPTS_DIR", tmp_path / "prompts")
+    with pytest.raises(PromptConfigError, match="gap"):
+        load_prompt("gemini", model="m")

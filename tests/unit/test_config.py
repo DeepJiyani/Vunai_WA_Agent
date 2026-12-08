@@ -1,5 +1,7 @@
 """Unit tests for configuration management."""
 
+import pytest
+
 from app.core.config import Settings
 
 
@@ -73,3 +75,11 @@ def test_provider_configured_detection() -> None:
     assert settings.is_openrouter_configured is True
     assert settings.is_nvidia_nim_configured is True
     assert settings.is_anthropic_configured is True
+
+
+def test_the_context_budget_replaced_the_message_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An old .env may still set CONTEXT_MESSAGES: it is ignored, not an error."""
+    monkeypatch.setenv("CONTEXT_MESSAGES", "20")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.CONTEXT_TOKEN_BUDGET == 6000 and settings.SESSION_GAP_MINUTES == 45
+    assert not hasattr(settings, "CONTEXT_MESSAGES")

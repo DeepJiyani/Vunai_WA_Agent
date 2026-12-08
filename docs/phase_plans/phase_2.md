@@ -744,6 +744,9 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
 - **Step 6 (8 December).** Section 4 said `public` in the test database holds only the extension. On this PC it also held a `schema_migrations` table from a Phase 0 run of `migrate --test`, and on a fresh clone it would hold nothing, not even the extension. Two small changes make the tests the same on every machine:
   - the test fixtures create the `vector` extension in `public` if it is missing;
   - the migration runner reads the history table of the schema it migrates (the first on the search path), not whichever `schema_migrations` the search path finds. In the real database that is `public`, as before.
+- **Step 7 (8 December).** A session that has something to learn waits (its close moves one hour at a time) until step 10 builds the summary and the facts. A due session of a user who is no longer served is closed without a model call from `run_turn` too; without that, the claim query would have found it again and again.
+- **Step 8 (8 December).** Section 3.4 gave the recent messages "at least 2,250" tokens. The table left out the fixed lines of the memory block itself (its heading and its eight lines of instructions, about 170 estimated tokens), and the code counts the fixed prompt as 2,250 instead of 2,200 (Gemini counted 2,210). With every memory part full, the recent messages get about 2,040 estimated tokens. Estimates are about 1.3 times the real count, so the real input stays well below 6,000.
+  - The prompt version of Gemini changes from `2048a0a8570a` to `bd8307b5da61`, because `memory.md` is part of it. The fixed prompt is byte for byte the same. Claude and OpenAI keep their versions.
 
 ## 10. Day-by-day schedule
 

@@ -1,15 +1,33 @@
-"""What the model sees for one turn: recent history and this turn's notes.
+"""What the model sees for one turn: recent history, what the bot remembers, and
+this turn's notes.
 
-Phase 1 uses the last few messages as they are. Phase 2 replaces the fixed count with
-a token budget, summaries and memory.
+The whole input of one chat call has a token budget. The fixed prompt and the notes
+for the turn have their share, each kind of memory has a limit, and the recent
+messages get the rest: the newest first, until the budget is full. Tokens are
+estimated on the safe side (``app.bot.tokens``), so the real input stays below the
+budget.
 """
 
+import dataclasses
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from app.bot.prompt_loader import PromptBundle
+from app.bot.tokens import estimate_tokens
 from app.bot.turn_hint import build_turn_hint
 from app.db.repos.messages import HistoryMessage
 from app.integrations.base import ChatMessage
+
+# The parts of the budget, in tokens. Gemini counts the fixed prompt (system.md with
+# the persona and the examples) as 2,210 (measured on 8 December 2026).
+FIXED_PROMPT_TOKENS = 2_250
+TURN_NOTES_TOKENS = 250
+PROFILE_TOKENS = 300
+MEMORIES_TOKENS = 400
+PREVIOUS_SUMMARY_TOKENS = 250
+ROLLING_SUMMARY_TOKENS = 350
+CUT_MARK = "…"
 
 # How a message the bot cannot read yet appears in the history.
 PLACEHOLDERS = {
@@ -99,3 +117,129 @@ def turn_notes(
     """
     notes = [build_turn_hint(history[:-1], latest_text), *extra_notes]
     return " ".join(note for note in notes if note)
+
+
+@dataclass(frozen=True)
+class MemoryView:
+    """What the bot remembers that may go into one prompt, most important first."""
+
+    profile: Sequence[str] = ()  # lasting facts about the user and their preferences
+    memories: Sequence[str] = ()  # other facts that fit the message being answered
+    previous_summary: str | None = None  # of the last closed session
+    previous_ended_at: datetime | None = None
+    rolling_summary: str | None = None  # the older turns of the session that is open
+
+
+@dataclass(frozen=True)
+class BuiltContext:
+    """The parts of one chat call that change with the conversation."""
+
+    history: list[ChatMessage]
+    memory_block: str  # "" when there is nothing to remember
+    estimated_tokens: int  # the whole input, on the safe side
+    left_out_ids: list[int]  # messages that did not fit: the signal for a fold
+
+
+def build_context(
+    rows: Sequence[HistoryMessage],
+    answering: Collection[int],
+    memory: MemoryView,
+    bundle: PromptBundle,
+    *,
+    budget: int,
+    now: datetime,
+) -> BuiltContext:
+    """Fit the memory block and the recent messages into ``budget`` tokens.
+
+    ``rows`` are the messages that are not summarised yet, oldest first. The newest
+    are kept until the budget is full. The messages being answered (``answering``)
+    go in first; if they alone are too long, they are cut from their start.
+    """
+    block = memory_block(memory, bundle, now)
+    used = FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + estimate_tokens(block)
+    kept, tokens = _fit(rows, answering, max(budget - used, 0))
+    kept_ids = {row.id for row in kept}
+    left_out = [row.id for row in rows if row.id not in kept_ids and _text(row)]
+    return BuiltContext(build_history(kept, answering), block, used + tokens, left_out)
+
+
+def memory_block(memory: MemoryView, bundle: PromptBundle, now: datetime) -> str:
+    """The "what you remember" block with each part inside its limit; "" if all are empty."""
+    summary = _shorten(memory.previous_summary, PREVIOUS_SUMMARY_TOKENS)
+    ended = memory.previous_ended_at
+    return bundle.render_memory(
+        {
+            "{profile}": _listed(memory.profile, PROFILE_TOKENS),
+            "{memories}": _listed(memory.memories, MEMORIES_TOKENS),
+            "{gap}": _age(now - ended) if ended and summary else "",
+            "{previous_summary}": summary if ended else "",
+            "{rolling_summary}": _shorten(memory.rolling_summary, ROLLING_SUMMARY_TOKENS),
+        }
+    )
+
+
+def _listed(facts: Sequence[str], limit: int) -> str:
+    """One fact a line, in the given order, leaving out the ones that no longer fit."""
+    lines: list[str] = []
+    used = 0
+    for fact in facts:
+        line = f"- {fact.strip()}"
+        cost = estimate_tokens(line)
+        if used + cost <= limit:
+            lines.append(line)
+            used += cost
+    return "\n".join(lines)
+
+
+def _shorten(text: str | None, limit: int) -> str:
+    """``text`` cut at a word so that it costs at most ``limit`` tokens."""
+    words = (text or "").split()
+    shortened = " ".join(words)
+    while words and estimate_tokens(shortened) > limit:
+        words = words[: len(words) * 9 // 10]
+        shortened = f"{' '.join(words)} {CUT_MARK}"
+    return shortened if words else ""
+
+
+def _text(row: HistoryMessage) -> str | None:
+    """A row as the model reads it; None if it is not part of the chat."""
+    return message_text(row.type, row.text) if row.role == "user" else row.text or None
+
+
+def _fit(
+    rows: Sequence[HistoryMessage], answering: Collection[int], budget: int
+) -> tuple[list[HistoryMessage], int]:
+    """The newest rows that fit ``budget``, oldest first, and what they cost.
+
+    The messages being answered go in before any earlier ones, each group from its
+    newest message back. The first message that does not fit ends it, so the history
+    has no holes.
+    """
+    kept: list[HistoryMessage] = []
+    used = 0
+    newest_first = [row for row in reversed(rows) if row.id in answering]
+    newest_first += [row for row in reversed(rows) if row.id not in answering]
+    for row in newest_first:
+        text = _text(row)
+        if not text:
+            continue
+        cost = estimate_tokens(text)
+        if used + cost > budget:
+            if not kept:  # the newest message alone is too long: keep its end
+                row = dataclasses.replace(row, text=_keep_end(row.text or "", budget))
+                kept.append(row)
+                used += estimate_tokens(_text(row) or "")
+            break
+        kept.append(row)
+        used += cost
+    kept.sort(key=lambda row: row.id)
+    while kept and kept[0].role == "assistant":  # the history starts with the user
+        used -= estimate_tokens(kept.pop(0).text or "")
+    return kept, used
+
+
+def _keep_end(text: str, limit: int) -> str:
+    """The end of ``text`` that costs at most ``limit`` tokens, marked as cut."""
+    while text and estimate_tokens(f"{CUT_MARK}{text}") > limit:
+        text = text[max(len(text) // 10, 1) :]
+    return f"{CUT_MARK}{text}" if text else ""
