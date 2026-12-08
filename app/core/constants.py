@@ -20,3 +20,4 @@ ANTHROPIC_DEFAULT_MAX_TOKENS: Final[int] = 1024
 
 # Header Constants
 META_SIGNATURE_HEADER: Final[str] = "X-Hub-Signature-256"
+ADMIN_KEY_HEADER: Final[str] = "X-Admin-Key"

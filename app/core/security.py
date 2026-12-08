@@ -40,6 +40,13 @@ def verify_meta_signature(
     return hmac.compare_digest(expected_signature, provided_signature)
 
 
+def admin_key_matches(provided: str | None, expected: str) -> bool:
+    """Constant-time check of an X-Admin-Key value. No configured key matches nothing."""
+    if not expected or not provided:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
 def generate_meta_signature(payload: bytes, app_secret: str) -> str:
     """Generate a valid Meta webhook signature header value (used for tests).
 

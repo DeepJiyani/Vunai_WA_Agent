@@ -13,13 +13,9 @@ logger = get_logger("services.whatsapp")
 class WhatsAppService:
     """Service orchestrating WhatsApp message delivery and webhook verification."""
 
-    def __init__(
-        self,
-        settings: Settings,
-        client: WhatsAppClient | None = None,
-    ) -> None:
+    def __init__(self, settings: Settings, client: WhatsAppClient) -> None:
         self.settings = settings
-        self.client = client or WhatsAppClient(settings)
+        self.client = client
 
     async def send_text_message(
         self,

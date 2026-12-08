@@ -3,6 +3,8 @@
 import logging
 import re
 import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Final
 
 # Regex pattern to identify common API keys, tokens, and authorization headers
@@ -54,20 +56,40 @@ class RedactingFilter(logging.Filter):
         return val
 
 
-def setup_logging(level: str = "INFO") -> None:
-    """Configure structured logging with custom redacting filter."""
+LOG_FILE_MAX_BYTES: Final[int] = 10 * 1024 * 1024
+LOG_FILE_BACKUPS: Final[int] = 5
+
+
+def setup_logging(level: str = "INFO", log_dir: str = "", file_name: str = "app.log") -> None:
+    """Log to the console, and also to a rotating file when ``log_dir`` is set.
+
+    Every handler gets the redacting filter, so keys never reach a log file either.
+    """
     log_format = "%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d - %(message)s"
     formatter = logging.Formatter(fmt=log_format, datefmt="%Y-%m-%d %H:%M:%S")
 
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(formatter)
-    handler.addFilter(RedactingFilter())
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if log_dir:
+        Path(log_dir).mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                Path(log_dir) / file_name,
+                maxBytes=LOG_FILE_MAX_BYTES,
+                backupCount=LOG_FILE_BACKUPS,
+                encoding="utf-8",
+            )
+        )
 
     root_logger = logging.getLogger()
     root_logger.setLevel(level.upper())
     # Clear existing handlers to prevent duplicate lines
+    for old in root_logger.handlers:
+        old.close()
     root_logger.handlers.clear()
-    root_logger.addHandler(handler)
+    for handler in handlers:
+        handler.setFormatter(formatter)
+        handler.addFilter(RedactingFilter())
+        root_logger.addHandler(handler)
 
     # Silence overly verbose third-party loggers
     logging.getLogger("uvicorn.access").setLevel(logging.INFO)

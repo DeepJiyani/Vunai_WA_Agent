@@ -22,9 +22,10 @@ logger = get_logger("integrations.whatsapp")
 class WhatsAppClient:
     """Independent WhatsApp Business Cloud API client wrapping Meta Graph API."""
 
-    def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
+        """``client`` is shared for the life of the process; this class never closes it."""
         self.settings = settings
-        self._external_client = client
+        self._http = client
 
     def _get_headers(self) -> dict[str, str]:
         """Construct standard Meta Graph API authorization headers."""
@@ -78,16 +79,12 @@ class WhatsAppClient:
         }
 
         try:
-            async with (
-                self._external_client
-                if self._external_client
-                else httpx.AsyncClient(timeout=DEFAULT_HTTP_TIMEOUT)
-            ) as http_client:
-                response = await http_client.post(
-                    endpoint,
-                    json=payload,
-                    headers=self._get_headers(),
-                )
+            response = await self._http.post(
+                endpoint,
+                json=payload,
+                headers=self._get_headers(),
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
 
             if response.status_code in (401, 403):
                 logger.error("Meta WhatsApp authorization failed: %s", response.text)
@@ -178,13 +175,10 @@ class WhatsAppClient:
         endpoint = f"{META_GRAPH_BASE_URL}/{version}/{phone_id}?fields=id,verified_name"
 
         try:
-            async with (
-                self._external_client
-                if self._external_client
-                else httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT)
-            ) as http_client:
-                response = await http_client.get(endpoint, headers=self._get_headers())
-                return response.status_code == 200
+            response = await self._http.get(
+                endpoint, headers=self._get_headers(), timeout=HEALTH_PROBE_TIMEOUT
+            )
+            return response.status_code == 200
         except Exception as exc:
             logger.warning("WhatsApp connection check failed: %s", exc)
             return False

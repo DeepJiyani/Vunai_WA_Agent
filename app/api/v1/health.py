@@ -2,10 +2,11 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import get_ai_service, get_app_settings, get_whatsapp_service
+from app.api.dependencies import get_ai_service, get_app_settings, get_whatsapp_service, is_admin
 from app.core.config import Settings
 from app.core.constants import APP_VERSION
-from app.schemas.common import HealthData, ProviderHealth, StandardResponse
+from app.core.exceptions import AdminKeyError
+from app.schemas.common import HealthData, ProviderHealth, PublicHealthData, StandardResponse
 from app.services.ai_service import AIService
 from app.services.whatsapp_service import WhatsAppService
 
@@ -36,30 +37,37 @@ def _build_provider_health(
 
 @router.get(
     "",
-    response_model=StandardResponse[HealthData],
+    response_model=StandardResponse[HealthData | PublicHealthData],
     summary="Application Health Status",
     description=(
-        "Returns service health and reports whether each external provider "
-        "is configured and/or connected."
+        "Without the X-Admin-Key header: status and version only. With it: environment and "
+        "each provider's configuration; check_connectivity=true also probes the providers."
     ),
 )
 async def get_health_status(
     check_connectivity: bool = Query(
         default=False,
-        description="Whether to perform active network connectivity checks against providers.",
+        description="Whether to perform active network connectivity checks (admin only).",
     ),
+    admin: bool = Depends(is_admin),
     settings: Settings = Depends(get_app_settings),
     ai_service: AIService = Depends(get_ai_service),
     whatsapp_service: WhatsAppService = Depends(get_whatsapp_service),
-) -> StandardResponse[HealthData]:
-    """Retrieve overall health and granular provider configuration/connection state."""
+) -> StandardResponse[HealthData | PublicHealthData]:
+    """Report health; provider details and probes need the admin key."""
+    if not admin:
+        if check_connectivity:
+            raise AdminKeyError()
+        return StandardResponse(
+            success=True, data=PublicHealthData(status="healthy", version=APP_VERSION)
+        )
+
     wa_connected: bool | None = None
     ai_connected_map: dict[str, bool] = {}
 
     if check_connectivity:
         wa_connected = await whatsapp_service.check_connection()
         ai_connected_map = await ai_service.check_all_connections()
-
     providers: dict[str, ProviderHealth] = {
         "whatsapp": _build_provider_health(
             configured=settings.is_whatsapp_configured,

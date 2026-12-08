@@ -1,6 +1,6 @@
 """Shared standardized response models and health schemas."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, Field
@@ -10,7 +10,7 @@ T = TypeVar("T")
 
 def get_utc_now() -> datetime:
     """Return current timezone-aware UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ErrorDetail(BaseModel):
@@ -49,12 +49,17 @@ class ProviderHealth(BaseModel):
     details: str | None = Field(default=None, description="Diagnostic detail or failure reason")
 
 
-class HealthData(BaseModel):
-    """Application and external integrations health check data."""
+class PublicHealthData(BaseModel):
+    """What anyone may see: the app is up, and which version runs."""
 
     status: str = Field(description="Overall application health status ('healthy' or 'degraded')")
-    environment: str = Field(description="Current running environment")
     version: str = Field(description="Application version")
+
+
+class HealthData(PublicHealthData):
+    """Full health data, shown only with the admin key."""
+
+    environment: str = Field(description="Current running environment")
     providers: dict[str, ProviderHealth] = Field(
         description="Health and configuration status per external provider"
     )

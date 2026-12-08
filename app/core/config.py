@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import (
@@ -28,6 +29,38 @@ class Settings(BaseSettings):
     HOST: str = "127.0.0.1"
     PORT: int = 8000
     LOG_LEVEL: str = "INFO"
+
+    # PostgreSQL
+    DATABASE_URL: str = Field(default="", description="Main database (asyncpg DSN)")
+    TEST_DATABASE_URL: str = Field(
+        default="", description="Test database; its name must end in _test"
+    )
+
+    # Public address and local time
+    PUBLIC_BASE_URL: str = Field(
+        default="", description="Public HTTPS address, e.g. https://chat.vunarc.com"
+    )
+    APP_TIMEZONE: str = Field(default="Asia/Kolkata", description="IANA time zone for users")
+
+    # Assistant models: one setting per role, because free limits are counted per model.
+    LLM_PROVIDER: Literal["gemini"] = "gemini"
+    AGENT_MODEL: str = Field(default="gemini-3.5-flash-lite", description="Main agent loop")
+    UTILITY_MODEL: str = Field(
+        default="gemini-3.5-flash-lite", description="Summaries and fact extraction"
+    )
+    FIREWALL_MODEL: str = Field(
+        default="gemini-3.5-flash-lite", description="Reads outside content (Phase 5)"
+    )
+    BROWSER_MODEL: str = Field(
+        default="gemini-3.5-flash-lite", description="Browser sub-agent (Phase 8)"
+    )
+
+    # Access control and operations
+    ADMIN_API_KEY: str = Field(
+        default="", description="X-Admin-Key for admin routes; empty closes them to everyone"
+    )
+    DOCS_ENABLED: bool = Field(default=False, description="Serve /docs, /redoc, /openapi.json")
+    LOG_DIR: str = Field(default="", description="Also write rotating log files here")
 
     # Meta WhatsApp Business Cloud API Configuration
     META_ACCESS_TOKEN: str = Field(default="", description="Meta System User or User Access Token")
@@ -56,7 +89,7 @@ class Settings(BaseSettings):
     # Google Gemini API Configuration
     GEMINI_API_KEY: str = Field(default="", description="Google Gemini API Key")
     GEMINI_DEFAULT_MODEL: str = Field(
-        default="gemini-2.5-flash", description="Default Google Gemini model name"
+        default="gemini-3.8-flash", description="Default Google Gemini model name"
     )
 
     # OpenRouter API Configuration
@@ -85,6 +118,15 @@ class Settings(BaseSettings):
         default="claude-sonnet-5-5",
         description="Default Anthropic Claude model name",
     )
+
+    @field_validator("APP_TIMEZONE")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown time zone '{value}'") from exc
+        return value
 
     @property
     def is_whatsapp_configured(self) -> bool:

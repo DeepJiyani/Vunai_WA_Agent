@@ -1,17 +1,24 @@
 """WhatsApp Cloud API endpoints for message dispatch and webhook handling."""
 
+import hashlib
+import json
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
+from pydantic import ValidationError
 
-from app.api.dependencies import get_app_settings, get_whatsapp_service
+from app.api.dependencies import get_app_settings, get_whatsapp_service, require_admin
 from app.core.config import Settings
 from app.core.constants import META_SIGNATURE_HEADER
 from app.core.exceptions import SignatureVerificationError
 from app.core.logging import get_logger
 from app.core.security import verify_meta_signature
 from app.schemas.common import StandardResponse
-from app.schemas.whatsapp import SendMessageResponse, SendTextMessageRequest
+from app.schemas.whatsapp import (
+    SendMessageResponse,
+    SendTextMessageRequest,
+    WhatsAppWebhookPayload,
+)
 from app.services.whatsapp_service import WhatsAppService
 
 logger = get_logger("api.v1.whatsapp")
@@ -22,7 +29,11 @@ router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Cloud API"])
     "/messages/text",
     response_model=StandardResponse[SendMessageResponse],
     summary="Send WhatsApp Text Message",
-    description="Transmits an outbound text message to a WhatsApp user via Meta Cloud API.",
+    description=(
+        "Transmits an outbound text message to a WhatsApp user via Meta Cloud API. "
+        "Admin only: needs the X-Admin-Key header."
+    ),
+    dependencies=[Depends(require_admin)],
 )
 async def send_text_message_endpoint(
     request: SendTextMessageRequest = Body(...),
@@ -65,12 +76,38 @@ async def webhook_verification_handshake(
     return Response(content=challenge, media_type="text/plain", status_code=200)
 
 
+WHATSAPP_OBJECT = "whatsapp_business_account"
+
+
+def _ignored(reason: str, body: bytes) -> StandardResponse[dict[str, Any]]:
+    """Answer 200 so Meta does not retry a body we can never use; log only its size and hash."""
+    digest = hashlib.sha256(body).hexdigest()[:12]
+    logger.warning("Ignored webhook body (%s): %d bytes, sha256 %s", reason, len(body), digest)
+    return StandardResponse(success=True, data={"status": "ignored", "reason": reason})
+
+
+def _log_event(event: WhatsAppWebhookPayload) -> None:
+    """Log what arrived without logging what anyone wrote."""
+    for entry in event.entry:
+        for change in entry.changes:
+            for message in change.value.messages or []:
+                logger.info(
+                    "WhatsApp message received: id=%s type=%s from=...%s",
+                    message.id,
+                    message.type,
+                    message.from_[-4:],
+                )
+            for item in change.value.statuses or []:
+                logger.info("WhatsApp status update: id=%s status=%s", item.id, item.status)
+
+
 @router.post(
     "/webhook",
     response_model=StandardResponse[dict[str, Any]],
     summary="Receive WhatsApp Webhook Event",
     description=(
-        "Receives, cryptographically verifies, and parses incoming webhook notifications from Meta."
+        "Verifies the X-Hub-Signature-256 header, then parses the event. A signed body that "
+        "cannot be used is answered with 200 and ignored, so Meta does not retry it."
     ),
 )
 async def receive_webhook_event(
@@ -81,37 +118,29 @@ async def receive_webhook_event(
         description="HMAC-SHA256 signature calculated with Meta App Secret",
     ),
     settings: Settings = Depends(get_app_settings),
-    whatsapp_service: WhatsAppService = Depends(get_whatsapp_service),
 ) -> StandardResponse[dict[str, Any]]:
-    """Ingest incoming WhatsApp webhook payload with cryptographic verification."""
-    body_bytes = await request.body()
+    """Verify, parse and log an incoming event. Saving and replying come in Phase 1."""
+    body = await request.body()
 
-    # If App Secret is configured, enforce strict HMAC-SHA256 signature verification
-    if settings.WHATSAPP_APP_SECRET:
-        is_valid = verify_meta_signature(
-            payload=body_bytes,
-            signature_header=x_hub_signature_256,
-            app_secret=settings.WHATSAPP_APP_SECRET,
-        )
-        if not is_valid:
-            logger.warning("Rejected webhook event due to invalid HMAC-SHA256 signature.")
-            raise SignatureVerificationError("Invalid or missing X-Hub-Signature-256 header.")
+    # Always checked; with no app secret configured nothing verifies.
+    if not verify_meta_signature(body, x_hub_signature_256, settings.WHATSAPP_APP_SECRET):
+        logger.warning("Rejected webhook event: missing or invalid X-Hub-Signature-256.")
+        raise SignatureVerificationError("Invalid or missing X-Hub-Signature-256 header.")
 
-    # Parse and validate incoming event payload structure
-    raw_payload: dict[str, Any] = await request.json()
-    webhook_event = whatsapp_service.parse_webhook_event(raw_payload)
+    try:
+        raw: Any = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return _ignored("not JSON", body)
 
-    logger.info(
-        "Successfully received WhatsApp webhook event for object: %s (entries: %d)",
-        webhook_event.object,
-        len(webhook_event.entry),
-    )
+    try:
+        event = WhatsAppWebhookPayload.model_validate(raw)
+    except ValidationError:
+        return _ignored("unexpected shape", body)
+    if event.object != WHATSAPP_OBJECT:
+        return _ignored(f"object '{event.object[:40]}'", body)
 
+    _log_event(event)
     return StandardResponse(
         success=True,
-        data={
-            "status": "received",
-            "object": webhook_event.object,
-            "entry_count": len(webhook_event.entry),
-        },
+        data={"status": "received", "object": event.object, "entry_count": len(event.entry)},
     )

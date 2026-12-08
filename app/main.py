@@ -5,14 +5,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
-from app.core.config import get_settings
+from app.bootstrap import build_services, close_services
+from app.core.config import Settings, get_settings
 from app.core.constants import APP_NAME, APP_VERSION
 from app.core.exceptions import AppException
 from app.core.logging import get_logger, setup_logging
+from app.core.startup_checks import check_startup_config
+from app.db.migrate import assert_schema_current
+from app.db.pool import create_pool
 from app.schemas.common import ErrorDetail, StandardResponse, get_utc_now
 
 logger = get_logger("app.main")
@@ -20,41 +23,44 @@ logger = get_logger("app.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Application startup and shutdown lifecycle manager."""
-    settings = get_settings()
-    setup_logging(level=settings.LOG_LEVEL)
+    """Check config, open the database pool and build the shared clients once."""
+    settings: Settings = app.state.settings
+    setup_logging(level=settings.LOG_LEVEL, log_dir=settings.LOG_DIR, file_name="api.log")
+    check_startup_config(settings)
     logger.info("Starting %s v%s in [%s] mode", APP_NAME, APP_VERSION, settings.ENVIRONMENT)
 
-    yield
+    pool = await create_pool(settings.DATABASE_URL, app_name="wa_agent_api")
+    services = build_services(settings)
+    try:
+        async with pool.acquire() as conn:
+            await assert_schema_current(conn)
+        app.state.pool = pool
+        app.state.services = services
+        yield
+    finally:
+        await close_services(services)
+        await pool.close()
+        logger.info("Shut down %s", APP_NAME)
 
-    logger.info("Shutting down %s", APP_NAME)
 
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the API. Interactive docs exist only when DOCS_ENABLED is true.
 
-def create_app() -> FastAPI:
-    """Application factory for FastAPI instance."""
-    settings = get_settings()
+    There is no CORS middleware: no browser page on another site calls this API.
+    """
+    settings = settings or get_settings()
+    docs = settings.DOCS_ENABLED
 
     application = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
-        description=(
-            "Production-ready modular backend integrating WhatsApp Cloud API, "
-            "OpenAI, Gemini, and OpenRouter."
-        ),
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        description="WhatsApp assistant API: Meta webhook, health and admin routes.",
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
         lifespan=lifespan,
     )
-
-    # Configure CORS middleware
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    application.state.settings = settings
 
     # Register custom domain exception handler
     @application.exception_handler(AppException)

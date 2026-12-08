@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Body, Depends, Path
 
-from app.api.dependencies import get_ai_service
+from app.api.dependencies import get_ai_service, require_admin
 from app.schemas.ai import AIGenerateRequest, AIGenerateResponse
 from app.schemas.common import StandardResponse
 from app.services.ai_service import AIService
@@ -13,11 +13,13 @@ router = APIRouter(prefix="/ai", tags=["AI Integrations"])
 @router.post(
     "/{provider}/generate",
     response_model=StandardResponse[AIGenerateResponse],
+    dependencies=[Depends(require_admin)],
     summary="Generate Text via AI Provider",
     description=(
         "Executes text generation using the specified provider "
         "('openai', 'gemini', 'openrouter', 'nvidia_nim', 'claude'). "
-        "Strictly delegates to the chosen provider without automatic fallback."
+        "Strictly delegates to the chosen provider without automatic fallback. "
+        "Admin only: needs the X-Admin-Key header."
     ),
 )
 async def generate_text_endpoint(

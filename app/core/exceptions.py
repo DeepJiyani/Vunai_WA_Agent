@@ -32,6 +32,17 @@ class AuthenticationError(AppException):
         )
 
 
+class AdminKeyError(AppException):
+    """Raised when an admin route is called without the right X-Admin-Key header."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message="A valid X-Admin-Key header is required.",
+            status_code=401,
+            error_code="ADMIN_KEY_REQUIRED",
+        )
+
+
 class SignatureVerificationError(AppException):
     """Raised when webhook HMAC-SHA256 signature verification fails."""
 
