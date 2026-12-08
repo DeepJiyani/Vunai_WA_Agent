@@ -16,14 +16,23 @@ Set in `.env`; each role is one line, so changing a model is a config change.
 
 ## 2. Free-tier limits
 
-**To fill in from AI Studio** (Dashboard → Rate limits, with your login). The numbers are per model and per Google Cloud project. RPM: requests per minute. TPM: input tokens per minute. RPD: requests per day.
+From AI Studio (Dashboard → Rate limits), read on 8 December 2026. The numbers are per model and per Google Cloud project, so every model has its own daily allowance. RPM: requests per minute. TPM: input tokens per minute. RPD: requests per day.
 
-| Model | RPM | TPM | RPD | Checked on |
+| Model | RPM | TPM | RPD | Use |
 |---|---|---|---|---|
-| `gemini-3.5-flash-lite` | | | | |
-| `gemini-3.6-flash` | | | about 20 (from earlier notes) | |
-| `gemini-3.8-flash` | | | | |
-| `gemini-embedding-001` | | | | |
+| `gemini-3.5-flash-lite` | 15 | 250K | 500 | All four roles today |
+| `gemini-3.1-flash-lite` | 15 | 250K | 500 | Spare daily allowance (not smoke-tested yet) |
+| `gemini-3.6-flash` | 5 | 250K | 20 | Too few calls for daily work |
+| `gemini-3.8-flash` | 5 | 250K | 20 | Too few calls for daily work |
+| `gemini-4-hydrogen` | 5 | 250K | 20 | LLM judge for the language evals |
+| `gemini-embedding-001` | 100 | 30K | 1,000 | Memory embeddings (Phase 2) |
+
+What this means:
+- **The agent has 500 calls a day.** A chat reply takes 1 call until Phase 3, then 1 to 3. Development chats, evals and gate runs all share these 500 calls, so a full eval run (about 130 calls) uses a quarter of a day.
+- **15 calls a minute is the tighter limit** when several things run together. The shared rate limiter in Phase 1 keeps the chat, task, browser and eval traffic inside it, with chat first.
+- **A second 500-call allowance:** `gemini-3.1-flash-lite` has its own limits. After its smoke test it can take `UTILITY_MODEL` (summaries and fact extraction, Phase 2) so they don't use the agent's calls. This is a config change only.
+- **The judge allows 20 calls a day**, so the 44 judged scenarios of a full eval run need 3 days, or a judge on a model with more calls.
+- On 8 December the usage column already showed 317 of 500 flash-lite calls and more than 20 calls on the 20-a-day models, from development and eval runs. Keep an eye on this column; if usage appears that nobody ran, the key is in use somewhere else (for example an old deployment) and should be replaced.
 
 The daily limit resets at midnight Pacific time, which is 1:30 PM in India (12:30 PM during US daylight saving time).
 
@@ -50,7 +59,7 @@ Other models available to this key on 8 December: `gemini-3.6-flash`, `gemini-3.
 
 ## 4. Model-call budget per gate
 
-Estimates. "Days" assumes the agent model's daily limit once it is filled in above; with the lite model it is expected to be well above these numbers.
+Estimates, against the agent model's 500 calls a day (less whatever development uses that day). Anything above about 400 calls is spread over two or more days.
 
 | Gate | What needs the real model | Calls (about) |
 |---|---|---|
@@ -62,7 +71,7 @@ Estimates. "Days" assumes the agent model's daily limit once it is filled in abo
 | Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120) | about 200 |
 | Phase 6 | 20 multi-step goals (up to 40 calls each; plan on 15, 300) | about 300 |
 | Phase 7 | 15 poisoned emails (about 45), live checks (about 20) | about 65 |
-| Phase 8 | 40 fixture tasks at a median of 15 calls (600), 10 real sites (150) | about 750 |
-| Phase 9 | 40 fixture tasks (about 700), 5 real flows (about 100) | about 800 |
+| Phase 8 | 40 fixture tasks at a median of 15 calls (600), 10 real sites (150) | about 750, 2 days or more |
+| Phase 9 | 40 fixture tasks (about 700), 5 real flows (about 100) | about 800, 2 days or more |
 
 Reruns reuse saved model replies when the prompt has not changed (from Phase 3), which cuts repeat runs to the changed cases only.
