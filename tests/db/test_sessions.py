@@ -7,7 +7,6 @@ import asyncpg
 from app.db.repos import conversations, sessions, users
 from app.db.repos.conversations import Claim
 from app.integrations.fake_client import FakeClient
-from app.worker.session_work import LEARNING_NOT_BUILT_WAIT
 from app.worker.turn import run_turn
 from tests.db.helpers import active_user, take_lock, value
 from tests.support.chat import incoming, turn_deps
@@ -227,24 +226,6 @@ async def test_the_session_of_a_blocked_user_is_closed_without_a_model_call(
     assert model.calls == []
     closed = await sessions.get(db, session.id)
     assert closed is not None and closed.close_error == "user is not served"
-
-
-async def test_a_session_with_something_to_learn_waits_and_is_not_claimed_again_at_once(
-    db: asyncpg.Connection, worker_pool: asyncpg.Pool
-) -> None:
-    """Until the summary and facts exist (build step 10), such a session stays open."""
-    user, session = await due_session(
-        db, worker_pool, "mari ben Rajkot ma rahe chhe ane hu Surat ma"
-    )
-
-    model = await turn(db, worker_pool, user.id)
-
-    assert model.calls == []
-    waiting = await sessions.get(db, session.id)
-    assert waiting is not None and waiting.closed_at is None and waiting.close_attempts == 0
-    now = await value(db, "SELECT now()")
-    assert waiting.close_after > now + LEARNING_NOT_BUILT_WAIT - timedelta(minutes=1)
-    assert await claim(db) is None
 
 
 async def test_a_message_that_came_meanwhile_is_answered_before_the_close(

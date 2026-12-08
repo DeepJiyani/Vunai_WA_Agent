@@ -3,14 +3,15 @@
 A fold runs right after a reply, when the session's turns no longer fit the prompt.
 
 A close runs when the claim query finds a user with a due session: once they have
-been quiet for two minutes, after every waiting message and reply. Every path of a
+been quiet for two minutes, after every waiting message and reply. It keeps the
+session's summary and the facts it taught us (``app.memory.close``). Every path of a
 close either closes the session or moves its next try forward, so a session is never
 claimed again and again.
 """
 
 import asyncio
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.bot import context
@@ -22,9 +23,10 @@ from app.db.repos import conversations, events, messages, sessions, users
 from app.db.repos.conversations import Claim
 from app.db.repos.messages import HistoryMessage
 from app.integrations.base import ChatMessage
-from app.integrations.llm_limiter import LimitedClient
+from app.integrations.llm_limiter import DailyLimitReached, LimitedClient, quota_day
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory import summarizer
+from app.memory.close import close_session
 
 if TYPE_CHECKING:
     from app.worker.turn import TurnDeps
@@ -36,9 +38,12 @@ logger = get_logger("worker.session")
 CLOSE_QUIET_SECONDS = 120.0
 # A user who typed fewer letters than this in a whole session ("ok", "hi") told us nothing.
 MIN_LETTERS_TO_LEARN = 20
-# Until the summary and the facts are built (build step 10), a session that has
-# something to learn waits, with its messages in the raw history.
-LEARNING_NOT_BUILT_WAIT = timedelta(hours=1)
+# A close that fails is tried again: the first try is followed by the second after
+# 2 minutes, the second by the third after 10. The third is the last; if it dies
+# without an answer, the session is closed without a summary an hour later.
+CLOSE_RETRY_WAITS = (timedelta(minutes=2), timedelta(minutes=10), timedelta(hours=1))
+MAX_CLOSE_ATTEMPTS = len(CLOSE_RETRY_WAITS)
+AFTER_QUOTA_RESET = timedelta(minutes=1)  # a close that waits for the next quota day
 
 # A fold holds the user's lock, so it may not take long.
 FOLD_TIMEOUT_S = 20.0
@@ -75,13 +80,66 @@ async def close_due_session(deps: "TurnDeps", claim: Claim) -> float:
             reason = "user is not served"
         elif not worth_learning(await messages.user_texts(conn, session.id)):
             reason = "nothing to learn"
-        if reason is not None:
+        elif session.close_attempts >= MAX_CLOSE_ATTEMPTS:  # the last try died half-way
+            reason = f"no summary after {MAX_CLOSE_ATTEMPTS} attempts"
+        if user is None or reason is not None:
             await sessions.close(conn, session.id, summary=None, error=reason)
             logger.info("User %s: session %s closed (%s)", claim.user_id, session.id, reason)
             return 0
-        await sessions.postpone_close(
-            conn, session.id, close_after=state.now + LEARNING_NOT_BUILT_WAIT, failed=False
+        attempt = await sessions.count_close_attempt(
+            conn, session.id, retry_at=state.now + CLOSE_RETRY_WAITS[session.close_attempts]
         )
+
+    client = LimitedClient(deps.model, deps.limiter, purpose="memory", user_id=claim.user_id)
+    try:
+        result = await close_session(
+            deps.pool,
+            claim,
+            session,
+            utility=client,
+            model=deps.utility_model,
+            timezone=user.timezone,
+        )
+    except DailyQuotaExhausted as exc:
+        # Nobody's fault and no use trying before the reset: the try does not count.
+        resets_at = (
+            exc.resets_at if isinstance(exc, DailyLimitReached) else quota_day(datetime.now(UTC))[1]
+        )
+        async with conversations.fenced(deps.pool, claim) as (conn, _):
+            await sessions.wait_to_close(conn, session.id, until=resets_at + AFTER_QUOTA_RESET)
+        logger.warning(
+            "User %s: no calls left today to close session %s", claim.user_id, session.id
+        )
+        return 0
+    except (AppException, TimeoutError) as exc:
+        failure = exc.error_code if isinstance(exc, AppException) else "timeout"
+        if attempt < MAX_CLOSE_ATTEMPTS:
+            logger.warning(
+                "User %s: close of session %s failed (%s), attempt %s; it is tried again",
+                claim.user_id,
+                session.id,
+                failure,
+                attempt,
+            )
+            return 0
+        reason = f"no summary after {attempt} attempts ({failure})"
+        async with conversations.fenced(deps.pool, claim) as (conn, _):
+            await sessions.close(conn, session.id, summary=None, error=reason)
+        logger.error(
+            "User %s: session %s closed without a summary or facts: %s",
+            claim.user_id,
+            session.id,
+            reason,
+        )
+        return 0
+    logger.info(
+        "User %s: session %s closed: %s fact(s) added, %s replaced, %s not stored",
+        claim.user_id,
+        session.id,
+        result.added,
+        result.replaced,
+        result.not_stored,
+    )
     return 0
 
 

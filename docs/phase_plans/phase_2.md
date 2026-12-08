@@ -747,6 +747,18 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
 - **Step 7 (8 December).** A session that has something to learn waits (its close moves one hour at a time) until step 10 builds the summary and the facts. A due session of a user who is no longer served is closed without a model call from `run_turn` too; without that, the claim query would have found it again and again.
 - **Step 8 (8 December).** Section 3.4 gave the recent messages "at least 2,250" tokens. The table left out the fixed lines of the memory block itself (its heading and its eight lines of instructions, about 170 estimated tokens), and the code counts the fixed prompt as 2,250 instead of 2,200 (Gemini counted 2,210). With every memory part full, the recent messages get about 2,040 estimated tokens. Estimates are about 1.3 times the real count, so the real input stays well below 6,000.
   - The prompt version of Gemini changes from `2048a0a8570a` to `bd8307b5da61`, because `memory.md` is part of it. The fixed prompt is byte for byte the same. Claude and OpenAI keep their versions.
+- **Step 9 (9 December).** The fold as built, with the sizes that section 3.6 left open:
+  - A fold reads at most 3,000 estimated tokens of the oldest turns and leaves the newest 1,200 as they were written. It ends on a reply, so the raw part starts with a message of the user.
+  - A fold that cannot run because the day's calls are used up is skipped and does not count as one of the three failures.
+  - A real fold on Gemini took 5.9 seconds: 90 words, names kept in Gujarati script, an instruction inside the conversation ignored.
+- **Step 10 (9 December).** The close as built:
+  - **The waits (3.7.2).** An attempt is counted when the close starts, and the session's next try is set at the same moment: 2 minutes after the first attempt, 10 minutes after the second, 1 hour after the third. So a close that dies half-way is never claimed again at once. The third attempt that fails with an answer closes the session without a summary at once; the hour only applies when the third attempt dies without one.
+  - **Dates for the extractor.** Each message of the user is shown with its own day and time in the user's time zone, instead of one date for the session. A session can run past midnight, and "kal" must be counted from the right day.
+  - **Long numbers.** Besides six digits in a row, a fact with digits in groups that are eleven or more together ("4111 1111 1111 1111") is dropped. A date with a time next to it stays below that.
+  - **Sizes.** The two calls together may take 45 seconds. Each reads at most the newest 12,000 estimated tokens of the session.
+  - **The prompts** of the fold and the summary also say: never include passwords, PINs, OTPs, or card, bank or ID numbers.
+  - **Left for step 11:** the embeddings of new and changed facts. Until then a reply is offered every stored fact, most important first, cut to its part of the budget.
+  - A real close on Gemini took 6.9 seconds for both calls on a Gujlish conversation: the name stayed in Gujarati script, "kal" became the right date, the old city was replaced, the OTP and the card number were not stored, a film the bot suggested was not stored as watched, and an instruction inside a message was ignored.
 
 ## 10. Day-by-day schedule
 

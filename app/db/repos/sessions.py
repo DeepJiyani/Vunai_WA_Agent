@@ -133,25 +133,37 @@ async def close(
     return closed is not None
 
 
-async def postpone_close(
-    conn: Connection, session_id: int, *, close_after: datetime, failed: bool
-) -> int:
-    """Try the close again at ``close_after``; returns the failed attempts so far.
+async def count_close_attempt(conn: Connection, session_id: int, *, retry_at: datetime) -> int:
+    """A close of the session starts; returns which attempt it is.
 
-    ``failed`` is False when the wait is nobody's fault (the day's calls are used up).
+    Until the close succeeds the session is next due at ``retry_at``, so a close that
+    fails, or dies half-way, is not tried again at once.
     """
     attempts = await conn.fetchval(
         """
         UPDATE sessions
-        SET close_after = $2, close_attempts = close_attempts + $3
+        SET close_after = $2, close_attempts = close_attempts + 1
         WHERE id = $1 AND closed_at IS NULL
         RETURNING close_attempts
         """,
         session_id,
-        close_after,
-        1 if failed else 0,
+        retry_at,
     )
     return attempts or 0
+
+
+async def wait_to_close(conn: Connection, session_id: int, *, until: datetime) -> None:
+    """The close could not be tried (the day's calls are used up): it is due again at
+    ``until``, and the attempt that was counted for it does not count."""
+    await conn.execute(
+        """
+        UPDATE sessions
+        SET close_after = $2, close_attempts = GREATEST(close_attempts - 1, 0)
+        WHERE id = $1 AND closed_at IS NULL
+        """,
+        session_id,
+        until,
+    )
 
 
 async def save_fold(
@@ -178,3 +190,26 @@ async def count_fold_failure(conn: Connection, session_id: int) -> int:
         session_id,
     )
     return failures or 0
+
+
+async def list_for_user(conn: Connection, user_id: int, *, limit: int = 20) -> list[Session]:
+    """The user's latest sessions, newest first."""
+    rows = await conn.fetch(
+        f"SELECT {_COLUMNS} FROM sessions WHERE user_id = $1 ORDER BY id DESC LIMIT $2",
+        user_id,
+        limit,
+    )
+    return [_session(row) for row in rows]
+
+
+async def make_due(conn: Connection, user_id: int) -> int:
+    """Make the close of the user's open sessions due now; returns how many there were.
+
+    For the developer script: a test of the memory does not wait 45 minutes.
+    """
+    rows = await conn.fetch(
+        "UPDATE sessions SET close_after = now() "
+        "WHERE user_id = $1 AND closed_at IS NULL RETURNING id",
+        user_id,
+    )
+    return len(rows)

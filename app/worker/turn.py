@@ -31,6 +31,7 @@ from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_day
 from app.integrations.throttle import DailyQuotaExhausted
 from app.integrations.whatsapp_client import SendOutcome
+from app.memory import retrieval
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox
@@ -81,7 +82,7 @@ class TurnDeps:
     limiter: LlmLimiter
     bundle: PromptBundle
     context_token_budget: int  # the whole input of one chat call
-    utility_model: str  # writes the summaries
+    utility_model: str  # writes the summaries and picks the facts
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
@@ -213,11 +214,14 @@ async def _model_reply(
     async with deps.pool.acquire() as conn:
         rows = await messages.open_history(conn, user.id, up_to_id=latest.id)
         previous = await sessions.latest_summarised(conn, user.id)
+        recalled = await retrieval.recall(conn, user.id)
         quoted = None
         if latest.reply_to_wa_id:
             quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
     now = deps.now()
     remembered = context.MemoryView(
+        profile=recalled.profile,
+        memories=recalled.memories,
         previous_summary=previous.summary if previous else None,
         previous_ended_at=previous.last_message_at if previous else None,
         rolling_summary=session.rolling_summary if session else None,

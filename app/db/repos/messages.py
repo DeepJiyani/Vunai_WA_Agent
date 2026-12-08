@@ -4,11 +4,20 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
+import asyncpg
+
 from app.db.pool import Connection
 
 Role = Literal["user", "assistant"]
 # More rows than any token budget holds; the context builder picks from them.
 HISTORY_ROWS = 400
+SESSION_ROWS = 2_000  # the most one session close reads
+_HISTORY_COLUMNS = "m.id, m.role, m.type, m.text, m.reply_to_wa_id, m.sent_at, m.created_at"
+# Our replies that never reached the user (failed, held, unknown, or not sent yet)
+# are not part of the conversation: the model must not think it said them.
+_REACHED_THE_USER = """(m.role = 'user' OR EXISTS (
+    SELECT 1 FROM outbound_messages o
+    WHERE o.message_id = m.id AND o.status IN ('sent', 'delivered', 'read')))"""
 
 
 @dataclass(frozen=True)
@@ -82,13 +91,12 @@ async def open_history(
     passes its newest message, because what the user wrote after the turn began
     belongs to the next turn.
 
-    Our replies that never reached the user (failed, held, unknown, or not sent yet)
-    are left out, so the model does not think it said them.
+    Our replies that never reached the user are left out.
     """
     rows = await conn.fetch(
-        """
+        f"""
         SELECT * FROM (
-            SELECT m.id, m.role, m.type, m.text, m.reply_to_wa_id, m.sent_at, m.created_at
+            SELECT {_HISTORY_COLUMNS}
             FROM messages m
             JOIN sessions s ON s.id = m.session_id
             WHERE m.user_id = $1
@@ -96,9 +104,7 @@ async def open_history(
               AND (s.folded_through_id IS NULL OR m.id > s.folded_through_id)
               AND ($3::bigint IS NULL OR m.id <= $3 OR m.role = 'assistant')
               AND ($4::bigint IS NULL OR m.session_id = $4)
-              AND (m.role = 'user' OR EXISTS (
-                    SELECT 1 FROM outbound_messages o
-                    WHERE o.message_id = m.id AND o.status IN ('sent', 'delivered', 'read')))
+              AND {_REACHED_THE_USER}
             ORDER BY m.id DESC
             LIMIT $2
         ) recent
@@ -109,18 +115,43 @@ async def open_history(
         up_to_id,
         session_id,
     )
-    return [
-        HistoryMessage(
-            id=r["id"],
-            role=cast(Role, r["role"]),
-            type=r["type"],
-            text=r["text"],
-            reply_to_wa_id=r["reply_to_wa_id"],
-            sent_at=r["sent_at"],
-            created_at=r["created_at"],
-        )
-        for r in rows
-    ]
+    return [_history_message(r) for r in rows]
+
+
+async def of_session(
+    conn: Connection, session_id: int, *, limit: int = SESSION_ROWS
+) -> list[HistoryMessage]:
+    """All messages of one session, folded or not, oldest first (the latest ``limit``).
+
+    Our replies that never reached the user are left out.
+    """
+    rows = await conn.fetch(
+        f"""
+        SELECT * FROM (
+            SELECT {_HISTORY_COLUMNS}
+            FROM messages m
+            WHERE m.session_id = $1 AND {_REACHED_THE_USER}
+            ORDER BY m.id DESC
+            LIMIT $2
+        ) latest
+        ORDER BY id
+        """,
+        session_id,
+        limit,
+    )
+    return [_history_message(r) for r in rows]
+
+
+def _history_message(row: asyncpg.Record) -> HistoryMessage:
+    return HistoryMessage(
+        id=row["id"],
+        role=cast(Role, row["role"]),
+        type=row["type"],
+        text=row["text"],
+        reply_to_wa_id=row["reply_to_wa_id"],
+        sent_at=row["sent_at"],
+        created_at=row["created_at"],
+    )
 
 
 @dataclass(frozen=True)

@@ -1,12 +1,21 @@
 """Stand-ins for WhatsApp and the model in tests: scripted answers, every call recorded."""
 
+import json
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
-from app.integrations.base import AIGenerationResult, ChatMessage, ChatOptions, SystemPrompt
-from app.integrations.fake_client import FakeAnswer, FakeClient
+from app.integrations.base import (
+    AIGenerationResult,
+    ChatMessage,
+    ChatOptions,
+    SystemPrompt,
+    system_text,
+)
+from app.integrations.fake_client import FAKE_MODEL, FakeAnswer, FakeCall, FakeClient, fake_result
 from app.integrations.whatsapp_client import Accepted, SendOutcome
+from app.memory import extractor, summarizer
 
 
 @dataclass(frozen=True)
@@ -67,3 +76,66 @@ class HookedModel(FakeClient):
         if self.during_call:
             await self.during_call()
         return await super().generate_chat(system, messages, options)
+
+
+class ClosingModel(FakeClient):
+    """A fake model for session closes.
+
+    The summary call and the facts call of a close run at the same time, so each is
+    answered by what it asks for, not from the queue. Every other call is answered
+    as ``FakeClient`` does. ``during_close`` runs once, inside the summary call.
+    """
+
+    def __init__(
+        self,
+        summary: str | Exception = "A summary.",
+        facts: Sequence[dict[str, Any]] | str | Exception = (),
+        *,
+        during_close: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        super().__init__()
+        self.summary = summary
+        self.facts = facts
+        self.during_close = during_close
+
+    @property
+    def summaries(self) -> list[FakeCall]:
+        return [call for call in self.calls if call.system == summarizer.SUMMARY_PROMPT]
+
+    @property
+    def extractions(self) -> list[FakeCall]:
+        return [call for call in self.calls if call.system == extractor.EXTRACT_PROMPT]
+
+    @property
+    def chats(self) -> list[FakeCall]:
+        return [call for call in self.calls if call.options.json_schema is None]
+
+    async def generate_chat(
+        self,
+        system: str | SystemPrompt | None,
+        messages: list[ChatMessage],
+        options: ChatOptions | None = None,
+    ) -> AIGenerationResult:
+        asked = system_text(system)
+        answer: str | Exception
+        if asked == summarizer.SUMMARY_PROMPT:
+            answer = self.summary
+            if isinstance(answer, str):
+                answer = json.dumps({"summary": answer}, ensure_ascii=False)
+        elif asked == extractor.EXTRACT_PROMPT:
+            facts = self.facts
+            if isinstance(facts, (str, Exception)):
+                answer = facts
+            else:
+                answer = json.dumps({"facts": list(facts)}, ensure_ascii=False)
+        else:
+            return await super().generate_chat(system, messages, options)
+
+        options = options or ChatOptions()
+        self.calls.append(FakeCall(asked, list(messages), options))
+        if self.during_close and asked == summarizer.SUMMARY_PROMPT:
+            hook, self.during_close = self.during_close, None
+            await hook()
+        if isinstance(answer, Exception):
+            raise answer
+        return fake_result(answer, model=options.model or FAKE_MODEL)

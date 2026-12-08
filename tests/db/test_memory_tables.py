@@ -84,17 +84,24 @@ async def test_a_second_close_changes_nothing(db: asyncpg.Connection) -> None:
     assert closed is not None and closed.summary == "First." and closed.closed_at is not None
 
 
-async def test_a_postponed_close_counts_only_real_failures(db: asyncpg.Connection) -> None:
+async def test_a_close_attempt_is_counted_unless_it_waits_for_the_quota(
+    db: asyncpg.Connection,
+) -> None:
     user = await active_user(db)
     session = await open_session(db, user.id)
-    retry_at = T0 + timedelta(hours=5)
+    retry_at, reset_at = T0 + timedelta(hours=5), T0 + timedelta(hours=9)
 
-    assert await sessions.postpone_close(db, session.id, close_after=retry_at, failed=True) == 1
-    assert await sessions.postpone_close(db, session.id, close_after=retry_at, failed=False) == 1
-    assert await sessions.postpone_close(db, session.id, close_after=retry_at, failed=True) == 2
-
+    assert await sessions.count_close_attempt(db, session.id, retry_at=retry_at) == 1
+    assert await sessions.count_close_attempt(db, session.id, retry_at=retry_at) == 2
     after = await sessions.get(db, session.id)
     assert after is not None and after.close_after == retry_at and after.close_attempts == 2
+
+    await sessions.wait_to_close(db, session.id, until=reset_at)
+    after = await sessions.get(db, session.id)
+    assert after is not None and after.close_after == reset_at and after.close_attempts == 1
+
+    await sessions.close(db, session.id, summary="Done.")
+    assert await sessions.count_close_attempt(db, session.id, retry_at=retry_at) == 0  # closed
 
 
 async def test_a_fold_is_saved_and_clears_the_failure_count(db: asyncpg.Connection) -> None:

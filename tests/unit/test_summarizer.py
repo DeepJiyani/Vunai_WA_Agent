@@ -1,7 +1,7 @@
 """The fold: what the utility model is asked, and which answers are refused."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -86,6 +86,59 @@ async def test_an_answer_that_is_not_usable_notes_is_a_failed_call(
 async def test_a_provider_error_is_passed_on() -> None:
     with pytest.raises(GeminiIntegrationError):
         await fold(FakeClient([GeminiIntegrationError("busy", status_code=503)]))
+
+
+# --- the summary of a session that is over (U13) ----------------------------------------
+
+
+async def summarise(client: FakeClient, rolling_summary: str | None = None) -> str:
+    return await summarizer.summarise(
+        client,
+        model="utility-model",
+        rolling_summary=rolling_summary,
+        turns=TURNS,
+        session_date=date(2026, 12, 7),
+    )
+
+
+async def test_the_summary_request_of_a_short_session_has_the_whole_conversation() -> None:
+    client = FakeClient([answer("The user plans three days in Diu from 20 December 2026.")])
+
+    summary = await summarise(client)
+
+    assert summary == "The user plans three days in Diu from 20 December 2026."
+    call = client.calls[0]
+    assert call.system == summarizer.SUMMARY_PROMPT and "120 words" in summarizer.SUMMARY_PROMPT
+    assert call.messages[0].content == (
+        "DATE OF THE CONVERSATION\nMonday, 7 December 2026\n\n"
+        "NOTES ON ITS EARLIER PART\n(none: the whole conversation follows)\n\n"
+        "THE CONVERSATION\n"
+        "User: Diu javu chhe december ma\n"
+        "Assistant: Saras. Ketla divas?\n"
+        "User: tran divas, મિહિર pan aavse"
+    )
+    assert call.options.model == "utility-model"
+    assert call.options.json_schema is not None and call.options.temperature == 0.0
+
+
+async def test_the_summary_request_of_a_folded_session_has_the_notes_and_only_the_rest() -> None:
+    client = FakeClient()
+
+    assert await summarise(client, "The user wants a holiday in December.") == "Fake text"
+    assert client.calls[0].messages[0].content == (
+        "DATE OF THE CONVERSATION\nMonday, 7 December 2026\n\n"
+        "NOTES ON ITS EARLIER PART\nThe user wants a holiday in December.\n\n"
+        "THE REST OF THE CONVERSATION\n"
+        "User: Diu javu chhe december ma\n"
+        "Assistant: Saras. Ketla divas?\n"
+        "User: tran divas, મિહિર pan aavse"
+    )
+
+
+async def test_a_summary_that_is_empty_or_not_json_is_a_failed_call() -> None:
+    for bad in ("no json", answer("  ")):
+        with pytest.raises(UnusableAnswer):
+            await summarise(FakeClient([bad]))
 
 
 # --- which messages a fold takes -------------------------------------------------------
