@@ -1,0 +1,151 @@
+"""Crashes and restarts with the worker as a real, separate process (C1, C2) and the
+whole path from a signed webhook to a delivered reply.
+
+The worker talks HTTP to a stand-in Meta server, so "exactly one reply" is counted
+where it matters: in what Meta was sent.
+"""
+
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import asyncpg
+import pytest
+from httpx import AsyncClient
+
+from app.core.crash_points import CRASH_POINTS
+from app.db.repos import heartbeats, users
+from app.messaging.inbound import save_status
+from app.messaging.parse import OutboundRef, StatusUpdate
+from scripts import _webhooks as wh
+from tests.db.helpers import active_user, row, value
+from tests.support.chat import incoming
+from tests.support.fake_meta import FakeMeta
+from tests.support.worker_process import WorkerProcess
+
+PHONE = "919800000001"
+WEBHOOK_URL = "/api/v1/whatsapp/webhook"
+APP_SECRET = "test_app_secret_abc123"  # mock_settings.WHATSAPP_APP_SECRET
+
+
+@pytest.fixture
+def meta() -> Generator[FakeMeta]:
+    with FakeMeta() as server:
+        yield server
+
+
+@pytest.fixture
+def worker(
+    db: asyncpg.Connection, test_dsn: str, schema_name: str, meta: FakeMeta, tmp_path: Path
+) -> WorkerProcess:
+    return WorkerProcess(
+        f"{test_dsn}?search_path={schema_name}", meta.base_url, tmp_path / "worker.log"
+    )
+
+
+async def count(db: asyncpg.Connection, sql: str, *args: object) -> int:
+    return await value(db, f"SELECT count(*) FROM {sql}", *args)
+
+
+async def answered(db: asyncpg.Connection) -> bool:
+    """Every message handled and every reply out."""
+    return (
+        await count(db, "events WHERE processed_at IS NULL") == 0
+        and await count(db, "outbound_messages") > 0
+        and await count(db, "outbound_messages WHERE status NOT IN ('sent', 'delivered')") == 0
+    )
+
+
+@pytest.mark.parametrize("point", CRASH_POINTS)
+async def test_a_crash_at_any_point_still_gives_exactly_one_reply(
+    point: str,
+    db: asyncpg.Connection,
+    worker_pool: asyncpg.Pool,
+    worker: WorkerProcess,
+    meta: FakeMeta,
+) -> None:
+    await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "kem cho")
+
+    await worker.crash_at(point)
+
+    reached_meta = point == "after_accept"
+    assert len(meta.texts) == (1 if reached_meta else 0)
+    if point == "after_accept":
+        # Meta has the message; its status update arrives while the worker is down.
+        sent = meta.texts[0]
+        status = StatusUpdate(
+            wa_message_id=sent["id"],
+            status="sent",
+            timestamp=datetime.now(UTC),
+            ref=OutboundRef.decode(sent["biz_opaque_callback_data"]),
+        )
+        assert await save_status(worker_pool, status) == "sent"
+    if point == "after_sending":
+        # Nothing reached Meta. The grace period passes without a status update,
+        # although the API was up the whole time to receive one.
+        await heartbeats.beat(db, "api", datetime.now(UTC) - timedelta(hours=1))
+        await db.execute("UPDATE outbound_messages SET check_after = now()")
+
+    await worker.run_until(lambda: answered(db), then_seconds=2)
+
+    assert len(meta.texts) == 1, worker.output()
+    assert meta.texts[0]["to"] == PHONE
+    reply = await row(db, "SELECT status, send_attempt, kind FROM outbound_messages")
+    assert await count(db, "outbound_messages") == 1
+    assert reply["status"] == "sent" and reply["kind"] == "reply"
+    assert reply["send_attempt"] == (2 if point == "after_sending" else 1)
+    # Only a crash before the reply was saved costs a second model call.
+    assert await count(db, "llm_calls") == (2 if point == "after_llm" else 1)
+
+
+async def test_messages_saved_while_no_worker_ran_are_all_answered(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool, worker: WorkerProcess, meta: FakeMeta
+) -> None:
+    phones = [PHONE, "919800000002"]
+    for phone in phones:
+        await active_user(db, phone)
+        await incoming(worker_pool, phone, "are you there?", sent_ago=timedelta(minutes=40))
+        await incoming(worker_pool, phone, "hello??", sent_ago=timedelta(minutes=30))
+
+    await worker.run_until(lambda: answered(db), then_seconds=1)
+
+    assert sorted(text["to"] for text in meta.texts) == phones  # one reply each
+    assert await count(db, "llm_calls WHERE status = 'ok'") == 2
+
+
+async def test_from_a_signed_webhook_to_a_delivered_reply(
+    db: asyncpg.Connection, db_client: AsyncClient, worker: WorkerProcess, meta: FakeMeta
+) -> None:
+    async def post(body: dict) -> dict:
+        raw = wh.encode(body)
+        response = await db_client.post(
+            WEBHOOK_URL, content=raw, headers=wh.signed_headers(raw, APP_SECRET)
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    user = await users.invite(db, phone=PHONE)
+    message = wh.message_item(text="kem cho", phone=PHONE)
+    assert (await post(wh.messages_body(message)))["saved"] == 1
+
+    await worker.run_until(lambda: answered(db))
+
+    assert len(meta.texts) == 1, worker.output()
+    sent = meta.texts[0]
+    assert sent["to"] == PHONE and sent["text"]["body"].startswith("Fake reply 1 to: kem cho")
+    assert [mark["message_id"] for mark in meta.read_marks] == [message["id"]]
+    assert meta.read_marks[0]["typing_indicator"] == {"type": "text"}
+
+    delivered = wh.status_item(
+        message_id=sent["id"], status="delivered", phone=PHONE, ref=sent["biz_opaque_callback_data"]
+    )
+    assert (await post(wh.statuses_body(delivered)))["statuses"] == 1
+
+    reply = await row(db, "SELECT status, wa_message_id, message_id FROM outbound_messages")
+    assert reply["status"] == "delivered" and reply["wa_message_id"] == sent["id"]
+    history = await db.fetch(
+        "SELECT role, text FROM messages WHERE user_id = $1 ORDER BY id", user.id
+    )
+    assert [tuple(m) for m in history] == [("user", "kem cho"), ("assistant", sent["text"]["body"])]
+    assert await value(db, "SELECT status FROM users WHERE id = $1", user.id) == "active"
