@@ -144,18 +144,10 @@ async def test_ai_service_check_all_connections(mock_settings: Settings) -> None
 async def test_whatsapp_service_delegations(mock_settings: Settings) -> None:
     """Verify WhatsAppService delegates operations cleanly to WhatsAppClient."""
     mock_client = MagicMock()
-    mock_client.send_text_message = AsyncMock(return_value="sent_ok")
     mock_client.verify_webhook_handshake = MagicMock(return_value="challenge_123")
     mock_client.check_connection = AsyncMock(return_value=True)
 
     service = WhatsAppService(mock_settings, client=mock_client)
-
-    # Message send
-    res = await service.send_text_message("12345", "Hello")
-    assert res == "sent_ok"
-    mock_client.send_text_message.assert_awaited_once_with(
-        recipient="12345", message="Hello", preview_url=False
-    )
 
     # Webhook handshake
     challenge = service.verify_webhook("subscribe", "tok", "challenge_123")

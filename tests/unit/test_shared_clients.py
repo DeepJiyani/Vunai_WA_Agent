@@ -9,7 +9,7 @@ import pytest
 from app.bootstrap import build_services, close_services
 from app.core.config import Settings
 from app.core.logging import setup_logging
-from app.integrations.whatsapp_client import WhatsAppClient
+from app.integrations.whatsapp_client import Accepted, WhatsAppClient
 
 SENT = {"messaging_product": "whatsapp", "messages": [{"id": "wamid.SHARED"}]}
 
@@ -23,11 +23,11 @@ async def test_two_sends_share_one_open_client(mock_settings: Settings) -> None:
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     client = WhatsAppClient(mock_settings, client=http)
-    first = await client.send_text_message("15551234567", "one")
-    second = await client.send_text_message("15551234567", "two")
+    first = await client.send_text("15551234567", "one")
+    second = await client.send_text("15551234567", "two")
     assert await client.check_connection() is True
 
-    assert first.message_id == second.message_id == "wamid.SHARED"
+    assert first == second == Accepted("wamid.SHARED")
     assert len(calls) == 3
     assert not http.is_closed
     await http.aclose()

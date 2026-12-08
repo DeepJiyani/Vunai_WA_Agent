@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import (
-    META_GRAPH_BASE_URL,
+    META_GRAPH_BASE_URL as DEFAULT_META_GRAPH_BASE_URL,
+)
+from app.core.constants import (
     NVIDIA_NIM_DEFAULT_BASE_URL,
     OPENROUTER_DEFAULT_BASE_URL,
 )
@@ -79,6 +81,23 @@ class Settings(BaseSettings):
         default_factory=_default_llm_limits, description="Request limits per model"
     )
 
+    # Chat worker
+    WORKER_CONCURRENCY: int = Field(default=4, gt=0, description="Users answered at once")
+    CHAT_QUIET_SECONDS: float = Field(
+        default=2.5, ge=0, description="Reply once the user has been quiet this long"
+    )
+    CHAT_MAX_WAIT_SECONDS: float = Field(
+        default=8.0, ge=0, description="...or this long after their first unanswered message"
+    )
+    LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
+    CONTEXT_MESSAGES: int = Field(default=20, gt=0, description="Recent messages the model sees")
+    LATE_REPLY_MINUTES: int = Field(
+        default=15, gt=0, description="Older messages get a 'sorry for the delay' note"
+    )
+    SEND_DOUBT_GRACE_SECONDS: int = Field(
+        default=120, ge=5, description="Wait this long for a status before checking a send"
+    )
+
     # Access control and operations
     ADMIN_API_KEY: str = Field(
         default="", description="X-Admin-Key for admin routes; empty closes them to everyone"
@@ -102,6 +121,14 @@ class Settings(BaseSettings):
     )
     WHATSAPP_APP_SECRET: str = Field(
         default="", description="Meta App Secret for HMAC-SHA256 signature verification"
+    )
+    META_GRAPH_BASE_URL: str = Field(
+        default=DEFAULT_META_GRAPH_BASE_URL,
+        description="Graph API address; tests point it at a local stand-in for Meta",
+    )
+    WHATSAPP_DRY_RUN: bool = Field(
+        default=False,
+        description="Print replies in the terminal and send nothing to Meta (local testing)",
     )
 
     # OpenAI API Configuration
@@ -193,7 +220,8 @@ class Settings(BaseSettings):
         """Construct the dynamic WhatsApp Graph API messages endpoint."""
         version = self.META_GRAPH_API_VERSION.strip("/")
         phone_id = self.WHATSAPP_PHONE_NUMBER_ID.strip()
-        return f"{META_GRAPH_BASE_URL}/{version}/{phone_id}/messages"
+        base = self.META_GRAPH_BASE_URL.rstrip("/")
+        return f"{base}/{version}/{phone_id}/messages"
 
 
 @lru_cache(maxsize=1)

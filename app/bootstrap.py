@@ -1,11 +1,11 @@
-"""Long-lived clients, built once per process (API and worker) and shared."""
+"""Long-lived clients for the API process, built once and shared."""
 
 from dataclasses import dataclass
 
 import httpx
 
 from app.core.config import Settings
-from app.core.constants import DEFAULT_HTTP_TIMEOUT
+from app.integrations.http import new_http_client
 from app.integrations.whatsapp_client import WhatsAppClient
 from app.services.ai_service import AIService
 from app.services.whatsapp_service import WhatsAppService
@@ -21,7 +21,7 @@ class AppServices:
 
 def build_services(settings: Settings, http: httpx.AsyncClient | None = None) -> AppServices:
     """Create the shared clients. Makes no network calls."""
-    http = http or httpx.AsyncClient(timeout=DEFAULT_HTTP_TIMEOUT)
+    http = http or new_http_client()
     whatsapp = WhatsAppService(settings, WhatsAppClient(settings, http))
     return AppServices(settings=settings, http=http, whatsapp=whatsapp, ai=AIService(settings))
 

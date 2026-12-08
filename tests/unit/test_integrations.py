@@ -205,29 +205,6 @@ async def test_openrouter_check_connection(mock_settings: Settings) -> None:
 # Meta WhatsApp Client Tests
 # ==============================================================================
 @pytest.mark.asyncio
-async def test_whatsapp_send_text_message_success(mock_settings: Settings) -> None:
-    """Verify WhatsApp message dispatch with mocked Graph API response."""
-    mock_res_json = {
-        "messaging_product": "whatsapp",
-        "contacts": [{"input": "15551234567", "wa_id": "15551234567"}],
-        "messages": [{"id": "wamid.HBgLMTIzNDU2Nzg5MA=="}],
-    }
-
-    mock_transport = httpx.MockTransport(lambda req: httpx.Response(200, json=mock_res_json))
-    mock_http_client = httpx.AsyncClient(transport=mock_transport)
-
-    client = WhatsAppClient(mock_settings, client=mock_http_client)
-    response = await client.send_text_message(
-        recipient="+1 (555) 123-4567",
-        message="Hello from integration test!",
-    )
-
-    assert response.status == "accepted"
-    assert response.message_id == "wamid.HBgLMTIzNDU2Nzg5MA=="
-    assert response.recipient == "15551234567"
-
-
-@pytest.mark.asyncio
 async def test_whatsapp_webhook_handshake_verification(mock_settings: Settings) -> None:
     """Verify Meta Webhook handshake validation."""
     client = WhatsAppClient(mock_settings, client=httpx.AsyncClient())

@@ -1,20 +1,84 @@
 """Meta WhatsApp Business Cloud API integration module using asynchronous HTTPX."""
 
+import sys
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
 import httpx
 
 from app.core.config import Settings
-from app.core.constants import DEFAULT_HTTP_TIMEOUT, HEALTH_PROBE_TIMEOUT, META_GRAPH_BASE_URL
+from app.core.constants import HEALTH_PROBE_TIMEOUT
 from app.core.exceptions import (
     AuthenticationError,
-    ProviderNotConfiguredError,
-    RateLimitExceededError,
-    WhatsAppIntegrationError,
 )
 from app.core.logging import get_logger
-from app.schemas.whatsapp import SendMessageResponse
-from app.utils.helpers import sanitize_phone_number
 
 logger = get_logger("integrations.whatsapp")
+
+MARK_READ_TIMEOUT = 10.0
+# Meta error codes that mean "slow down": the message was not sent and may be retried.
+# 4 and 80007: app and account rate limits; 130429: throughput; 131048: spam rate
+# limit; 131056: too many messages to this one number in a short time.
+RATE_LIMIT_CODES = frozenset({4, 80007, 130429, 131048, 131056})
+
+
+@dataclass(frozen=True)
+class Accepted:
+    """Meta took the message. Its ID can be missing; a status update brings it later."""
+
+    wa_message_id: str | None
+
+
+@dataclass(frozen=True)
+class NotSent:
+    """The message certainly did not go out (no connection, rate limit): try again later."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Rejected:
+    """Meta refused the message; sending the same thing again will not help."""
+
+    code: int | None
+    detail: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Doubtful:
+    """No clear answer (timeout after sending, 5xx): the message may or may not be out."""
+
+    reason: str
+
+
+SendOutcome = Accepted | NotSent | Rejected | Doubtful
+
+
+def _meta_error(response: httpx.Response) -> tuple[int | None, dict[str, Any]]:
+    """Meta's error code and a small record of the error (no message text)."""
+    try:
+        error = response.json().get("error", {})
+    except ValueError:
+        error = {}
+    if not isinstance(error, dict):
+        error = {}
+    code = error.get("code") if isinstance(error.get("code"), int) else None
+    detail = {
+        "http_status": response.status_code,
+        "code": code,
+        "message": str(error.get("message", ""))[:300],
+        "fbtrace_id": error.get("fbtrace_id"),
+    }
+    return code, detail
+
+
+def _print_dry_run(to: str, body: str) -> None:
+    """Show a dry-run reply in the terminal only (never in the logs)."""
+    line = f"[dry run] to ...{to[-4:]}: {body}\n"
+    encoding = sys.stdout.encoding or "utf-8"
+    sys.stdout.write(line.encode(encoding, errors="replace").decode(encoding))
+    sys.stdout.flush()
 
 
 class WhatsAppClient:
@@ -32,110 +96,96 @@ class WhatsAppClient:
             "Content-Type": "application/json",
         }
 
-    async def send_text_message(
-        self,
-        recipient: str,
-        message: str,
-        preview_url: bool = False,
-    ) -> SendMessageResponse:
-        """Send a standard text message to a WhatsApp user via Meta Cloud API.
+    async def send_text(self, to: str, body: str, *, ref: str | None = None) -> SendOutcome:
+        """Send one text message and say what is known about it afterwards.
+
+        Never raises for a failed send: the outcome tells the caller whether the
+        message is out, is certainly not out, was refused, or is in doubt.
 
         Args:
-            recipient: Recipient phone number (E.164 digits).
-            message: Text message content to transmit.
-            preview_url: Whether to generate a link preview in the message.
-
-        Returns:
-            SendMessageResponse: Delivery response containing assigned wamid message ID.
-
-        Raises:
-            ProviderNotConfiguredError: If credentials or phone number ID are missing.
-            AuthenticationError: On invalid Meta access token.
-            RateLimitExceededError: On Meta rate limits.
-            WhatsAppIntegrationError: On API rejection or network failure.
+            to: Recipient phone number, digits with country code.
+            ref: Our reference for this attempt. Meta returns it with every status
+                update as ``biz_opaque_callback_data``.
         """
+        if self.settings.WHATSAPP_DRY_RUN:
+            _print_dry_run(to, body)
+            return Accepted(f"dry:{ref or uuid.uuid4().hex}")
         if not self.settings.is_whatsapp_configured:
-            raise ProviderNotConfiguredError("whatsapp")
+            return NotSent("WhatsApp is not configured")
 
-        clean_recipient = sanitize_phone_number(recipient)
-        endpoint = self.settings.whatsapp_messages_endpoint
-        logger.info(
-            "Sending WhatsApp message to recipient ending in ...%s via %s",
-            clean_recipient[-4:] if len(clean_recipient) >= 4 else clean_recipient,
-            endpoint,
-        )
-
-        payload = {
+        payload: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
-            "to": clean_recipient,
+            "to": to,
             "type": "text",
-            "text": {
-                "preview_url": preview_url,
-                "body": message,
-            },
+            "text": {"preview_url": False, "body": body},
         }
-
+        if ref:
+            payload["biz_opaque_callback_data"] = ref
         try:
             response = await self._http.post(
-                endpoint,
+                self.settings.whatsapp_messages_endpoint, json=payload, headers=self._get_headers()
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            return NotSent(f"could not connect ({type(exc).__name__})")
+        except httpx.HTTPError as exc:  # the request may have reached Meta
+            return Doubtful(f"no answer ({type(exc).__name__})")
+        return self._send_outcome(response)
+
+    @staticmethod
+    def _send_outcome(response: httpx.Response) -> SendOutcome:
+        if response.is_success:
+            try:
+                wa_message_id = response.json()["messages"][0]["id"]
+            except (ValueError, LookupError, TypeError):
+                wa_message_id = None
+            return Accepted(wa_message_id if isinstance(wa_message_id, str) else None)
+
+        status = response.status_code
+        code, detail = _meta_error(response)
+        if status == 429 or code in RATE_LIMIT_CODES:
+            return NotSent(f"rate limited (HTTP {status}, code {code})")
+        if status in (401, 403):
+            logger.error("Meta refused our access token (HTTP %s, code %s)", status, code)
+            return NotSent(f"not authorised (HTTP {status}, code {code})")
+        if status >= 500:
+            return Doubtful(f"HTTP {status}")
+        return Rejected(code, detail)
+
+    async def mark_read(self, wa_message_id: str, *, typing: bool = True) -> bool:
+        """Mark a user's message as read and, with ``typing``, show "typing…".
+
+        Best effort: a failure is logged and reported as False, never raised.
+        """
+        if self.settings.WHATSAPP_DRY_RUN or not self.settings.is_whatsapp_configured:
+            return False
+        payload: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": wa_message_id,
+        }
+        if typing:
+            payload["typing_indicator"] = {"type": "text"}
+        try:
+            response = await self._http.post(
+                self.settings.whatsapp_messages_endpoint,
                 json=payload,
                 headers=self._get_headers(),
-                timeout=DEFAULT_HTTP_TIMEOUT,
+                timeout=MARK_READ_TIMEOUT,
             )
-
-            if response.status_code in (401, 403):
-                logger.error("Meta WhatsApp authorization failed: %s", response.text)
-                raise AuthenticationError(
-                    "Invalid Meta Access Token or insufficient permissions.",
-                    details=response.text,
-                )
-
-            if response.status_code == 429:
-                logger.warning("WhatsApp API rate limit reached: %s", response.text)
-                raise RateLimitExceededError("whatsapp", details=response.text)
-
-            if response.is_error:
-                error_body = response.text
-                try:
-                    error_json = response.json()
-                    error_details = error_json.get("error", {})
-                    error_msg = error_details.get("message", error_body)
-                except Exception:
-                    error_msg = error_body
-                    error_details = None
-
-                logger.error("Meta Graph API error (%s): %s", response.status_code, error_msg)
-                raise WhatsAppIntegrationError(
-                    f"Meta Graph API error ({response.status_code}): {error_msg}",
-                    status_code=response.status_code,
-                    details=error_details,
-                )
-
-            data = response.json()
-            messages = data.get("messages", [])
-            message_id = messages[0]["id"] if messages else "unknown_wamid"
-
-            return SendMessageResponse(
-                messaging_product=data.get("messaging_product", "whatsapp"),
-                message_id=message_id,
-                recipient=clean_recipient,
-                status="accepted",
+        except httpx.HTTPError as exc:
+            logger.warning("Could not mark %s as read (%s)", wa_message_id, type(exc).__name__)
+            return False
+        if response.is_error:
+            code, _ = _meta_error(response)
+            logger.warning(
+                "Could not mark %s as read (HTTP %s, code %s)",
+                wa_message_id,
+                response.status_code,
+                code,
             )
-
-        except (AuthenticationError, RateLimitExceededError, WhatsAppIntegrationError):
-            raise
-
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            logger.error("Network or timeout error communicating with Meta Graph API: %s", exc)
-            raise WhatsAppIntegrationError(
-                f"Network error communicating with Meta WhatsApp API: {exc}",
-                status_code=504,
-            ) from exc
-
-        except Exception as exc:
-            logger.exception("Unexpected error in WhatsApp message dispatch: %s", exc)
-            raise WhatsAppIntegrationError(f"Unexpected error: {exc}", status_code=500) from exc
+            return False
+        return True
 
     def verify_webhook_handshake(self, mode: str, token: str, challenge: str) -> str:
         """Verify Meta Webhook subscription handshake parameters.
@@ -166,7 +216,8 @@ class WhatsAppClient:
 
         version = self.settings.META_GRAPH_API_VERSION.strip("/")
         phone_id = self.settings.WHATSAPP_PHONE_NUMBER_ID.strip()
-        endpoint = f"{META_GRAPH_BASE_URL}/{version}/{phone_id}?fields=id,verified_name"
+        base = self.settings.META_GRAPH_BASE_URL.rstrip("/")
+        endpoint = f"{base}/{version}/{phone_id}?fields=id,verified_name"
 
         try:
             response = await self._http.get(
