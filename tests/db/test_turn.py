@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 import pytest
 
+from app.core.exceptions import GeminiIntegrationError
 from app.db.repos import conversations, users
 from app.db.repos.conversations import LockLost
 from app.integrations.base import ChatMessage
@@ -140,6 +141,75 @@ async def test_three_unusable_answers_end_in_the_fallback_in_the_users_script(
     assert bodies(sender) == [TEXTS["model_failure"]["gu"]]
     assert await count(db, "llm_calls WHERE error_code = 'empty'") == 3
     assert await count(db, "events WHERE processed_at IS NULL") == 0
+
+
+def busy() -> GeminiIntegrationError:
+    return GeminiIntegrationError("The model is overloaded.", status_code=503)
+
+
+async def test_an_overloaded_model_is_asked_again_after_30_and_90_seconds(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "kem cho, aaje su karyu?")
+    sender = FakeSender()
+    model = FakeClient([busy(), busy(), busy(), busy(), "Majama chhu!"])
+
+    assert await turn(db, worker_pool, user.id, sender, model) == 30  # three tries, then wait
+    assert len(model.calls) == 3
+    assert await turn(db, worker_pool, user.id, sender, model) == 90  # one try, then wait
+    assert len(model.calls) == 4
+    assert sender.sent == []
+    assert await count(db, "events WHERE processed_at IS NULL") == 1  # still open
+    assert await count(db, "outbound_messages") == 0
+
+    assert await turn(db, worker_pool, user.id, sender, model) == 0
+    assert len(model.calls) == 5
+    assert bodies(sender) == ["Majama chhu!"]
+    assert await count(db, "events WHERE processed_at IS NULL") == 0
+
+
+async def test_five_failed_tries_end_in_one_fallback(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "hello, are you there?")
+    sender, model = FakeSender(), FakeClient([busy()] * 5 + ["never used"])
+
+    waits = [await turn(db, worker_pool, user.id, sender, model) for _ in range(3)]
+
+    assert waits == [30, 90, 0]
+    assert len(model.calls) == 5
+    assert bodies(sender) == [TEXTS["model_failure"]["en"]]
+    assert await count(db, "events WHERE processed_at IS NULL") == 0
+
+
+async def test_a_message_sent_during_the_wait_is_answered_in_the_same_reply(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "first")
+    sender, model = FakeSender(), FakeClient([busy(), busy(), busy(), "Both answered"])
+
+    assert await turn(db, worker_pool, user.id, sender, model) == 30
+    await incoming(worker_pool, PHONE, "second")
+    assert await turn(db, worker_pool, user.id, sender, model) == 0
+
+    assert model.calls[-1].messages == [ChatMessage("user", "first\nsecond")]
+    assert bodies(sender) == ["Both answered"]
+    assert await count(db, "events WHERE processed_at IS NULL") == 0
+
+
+async def test_a_network_error_waits_like_an_overload(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "hello, are you there?")
+    timeout = GeminiIntegrationError("Network error", status_code=504)
+    sender, model = FakeSender(), FakeClient([timeout] * 3)
+
+    assert await turn(db, worker_pool, user.id, sender, model) == 30
+    assert sender.sent == []
 
 
 async def test_the_daily_limit_message_gives_the_reset_time_in_india(

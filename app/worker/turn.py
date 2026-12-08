@@ -38,6 +38,9 @@ logger = get_logger("worker.turn")
 
 MAX_EVENTS = 20  # handled in one turn; the rest wait for the next
 MAX_EVENT_ATTEMPTS = 3  # turns that may start on an event before it gets the fallback
+# When the model is overloaded the turn ends without a reply and runs again: after
+# the first failed turn in 30 seconds, after the second in 90. The third is the last.
+OVERLOAD_WAITS_S = (30.0, 90.0)
 
 
 class WhatsApp(Protocol):
@@ -48,6 +51,13 @@ class WhatsApp(Protocol):
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class RetryLater:
+    """The model is overloaded: keep the messages open and run the turn again."""
+
+    seconds: float
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
 
     typed = "\n".join(m.text for m in chat if m.text)
     language = fallbacks.language_for(user.language, typed)
+    earlier_turns = max(e.attempts for e in batch)  # turns that started on these before
     error: str | None = None
     kind: Kind = "fallback"
     if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
@@ -127,10 +138,19 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         # The read mark and "typing" go out while the model works, not before it.
         read = asyncio.ensure_future(deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=True))
         try:
-            body, kind = await _model_reply(deps, user, chat, typed, language)
+            outcome = await _model_reply(deps, user, chat, typed, language, earlier_turns)
             await read
         finally:
             read.cancel()  # only matters if the turn was stopped meanwhile
+        if isinstance(outcome, RetryLater):
+            logger.warning(
+                "User %s: the model is overloaded; turn %s runs again in %.0f s",
+                user.id,
+                earlier_turns + 1,
+                outcome.seconds,
+            )
+            return outcome.seconds  # nothing is committed: the messages stay open
+        body, kind = outcome
         crash_points.reached("after_llm")
 
     draft_id = await _commit(deps, claim, event_ids, body=body, kind=kind, error=error)
@@ -148,9 +168,18 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
 
 
 async def _model_reply(
-    deps: TurnDeps, user: User, chat: list[Inbound], typed: str, language: users.Language
-) -> tuple[str, Kind]:
-    """The model's reply, or a fixed text if it cannot give one."""
+    deps: TurnDeps,
+    user: User,
+    chat: list[Inbound],
+    typed: str,
+    language: users.Language,
+    earlier_turns: int,
+) -> tuple[str, Kind] | RetryLater:
+    """The model's reply, a fixed text if it cannot give one, or "try again later".
+
+    The first turn on a message tries the model up to three times within seconds.
+    A later turn, which only runs because the model was overloaded, tries once.
+    """
     latest = chat[-1]
     async with deps.pool.acquire() as conn:
         rows = await messages.recent_history(
@@ -172,7 +201,8 @@ async def _model_reply(
     client = model_call.chat_client(deps.model, deps.limiter, user.id)
     try:
         reply = await model_call.reply_with_retries(
-            lambda: generate_reply(client, deps.bundle, history, now=now, turn_hint=notes)
+            lambda: generate_reply(client, deps.bundle, history, now=now, turn_hint=notes),
+            attempts=model_call.MODEL_ATTEMPTS if earlier_turns == 0 else 1,
         )
     except DailyQuotaExhausted as exc:
         resets_at = exc.resets_at if isinstance(exc, DailyLimitReached) else quota_day(now)[1]
@@ -180,6 +210,8 @@ async def _model_reply(
         time = fallbacks.clock_time(resets_at, user.timezone)
         return fallbacks.fallback_text("daily_limit", language, time=time), "fallback"
     except AppException as exc:
+        if model_call.is_overload(exc) and earlier_turns < len(OVERLOAD_WAITS_S):
+            return RetryLater(OVERLOAD_WAITS_S[earlier_turns])
         logger.error("User %s: no reply from the model (%s)", user.id, exc.error_code)
         return fallbacks.fallback_text("model_failure", language), "fallback"
     return reply.text, "reply"
