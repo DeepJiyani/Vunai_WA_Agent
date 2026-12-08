@@ -115,7 +115,14 @@ async def test_gemini_generate_text_success(mock_settings: Settings) -> None:
         assert result.text == "Gemini response test output"
         assert result.provider == "gemini"
         assert result.model == "gemini-2.5-flash"
-        assert result.usage == {"prompt_tokens": 15, "candidates_tokens": 25, "total_tokens": 40}
+        assert result.usage == {
+            "input_tokens": 15,
+            "output_tokens": 25,
+            "thinking_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 40,
+        }
+        assert result.finish_reason == "STOP" and not result.cut_off
 
 
 @pytest.mark.asyncio

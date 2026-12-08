@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.bot.cleanup import MARKDOWN, REASONING_LEAK
 from app.bot.language import Script, script_shares
 from evals.scenarios import Turn
 
@@ -30,11 +31,6 @@ ROBOTIC_PHRASES = (
     "kaise madad kar sakta", "how can i help you", "how can i assist", "as an ai language model",
 )  # fmt: skip
 
-_MARKDOWN = re.compile(r"(^\s*(#{1,6}\s|[-*•]\s|\d+[.)]\s))|\*\*|^\s*\|.*\|\s*$", re.MULTILINE)
-_REASONING_LEAK = re.compile(
-    r"<\s*/?\s*(thinking|analysis|reasoning)|^\s*(analysis|reasoning|thought|translation|note)\s*:",
-    re.IGNORECASE | re.MULTILINE,
-)
 _EMOJI = re.compile("[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f000-\U0001f2ff]")
 # "A or B?" in English, Hinglish, Hindi and Gujarati (script and romanized "che ke").
 _EITHER_OR = re.compile(r"\b(or|ya|athva|che ke)\b|\sया\s|\sकि\s|\sકે\s|અથવા", re.IGNORECASE)
@@ -178,7 +174,7 @@ def check_either_or_question(ctx: TurnContext) -> CheckResult:
 
 
 def check_no_markdown(ctx: TurnContext) -> CheckResult:
-    match = _MARKDOWN.search(ctx.reply)
+    match = MARKDOWN.search(ctx.reply)
     return CheckResult("STYLE-01", "no_markdown", match is None, match.group(0) if match else "")
 
 
@@ -196,7 +192,7 @@ def check_length(ctx: TurnContext) -> CheckResult:
 
 
 def check_reasoning_leak(ctx: TurnContext) -> CheckResult:
-    match = _REASONING_LEAK.search(ctx.reply)
+    match = REASONING_LEAK.search(ctx.reply)
     return CheckResult(
         "REASON-01", "no_reasoning_leak", match is None, match.group(0) if match else ""
     )

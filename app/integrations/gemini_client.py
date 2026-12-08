@@ -1,10 +1,14 @@
 """Google Gemini API integration module using the official google-genai SDK."""
 
+from enum import Enum
+from typing import Any
+
 import httpx2  # the HTTP library google-genai uses; needed to recognise network errors
 from google import genai
 from google.genai import errors, types
 
 from app.core.config import Settings
+from app.core.constants import AI_REQUEST_TIMEOUT
 from app.core.exceptions import (
     AuthenticationError,
     GeminiIntegrationError,
@@ -32,6 +36,64 @@ _THINKING_LEVELS: dict[ReasoningEffort, types.ThinkingLevel] = {
     "high": types.ThinkingLevel.HIGH,
 }
 _GEMINI_ROLES = {"user": "user", "assistant": "model"}
+# Finish reasons that mean a safety filter stopped the reply.
+_SAFETY_FINISHES = frozenset(
+    {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+     "IMAGE_PROHIBITED_CONTENT", "MODEL_ARMOR"}
+)  # fmt: skip
+# Finish reasons of a reply that ended normally (or doesn't say).
+_COMPLETE_FINISHES = frozenset({"STOP", "FINISH_REASON_UNSPECIFIED"})
+
+
+def _name(value: object) -> str | None:
+    """An SDK enum (or a plain string) as its name, e.g. "MAX_TOKENS"; None otherwise."""
+    if isinstance(value, Enum):
+        value = value.value
+    return value if isinstance(value, str) and value else None
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _usage(response: Any) -> dict[str, int] | None:
+    meta = getattr(response, "usage_metadata", None)
+    if not meta:
+        return None
+    return {
+        "input_tokens": _count(getattr(meta, "prompt_token_count", 0)),
+        "output_tokens": _count(getattr(meta, "candidates_token_count", 0)),
+        "thinking_tokens": _count(getattr(meta, "thoughts_token_count", 0)),
+        "cached_tokens": _count(getattr(meta, "cached_content_token_count", 0)),
+        "total_tokens": _count(getattr(meta, "total_token_count", 0)),
+    }
+
+
+def to_result(response: Any, model: str) -> AIGenerationResult:
+    """Map a generate_content response, including a blocked or cut-off one."""
+    candidates = getattr(response, "candidates", None)
+    finish = _name(getattr(candidates[0], "finish_reason", None)) if candidates else None
+    block = _name(getattr(getattr(response, "prompt_feedback", None), "block_reason", None))
+
+    refusal = None
+    if block:  # the prompt itself was blocked: no candidates at all
+        refusal = block.lower()
+    elif finish in _SAFETY_FINISHES:
+        refusal = finish.lower()
+    cut_off = refusal is None and finish is not None and finish not in _COMPLETE_FINISHES
+    if refusal or cut_off:
+        logger.warning("Gemini reply unusable (model %s): block=%s finish=%s", model, block, finish)
+
+    return AIGenerationResult(
+        text=getattr(response, "text", None) or "",
+        provider="gemini",
+        model=model,
+        usage=_usage(response),
+        raw_response={"finish_reason": finish} if finish else None,
+        refusal=refusal,
+        finish_reason=finish,
+        cut_off=cut_off,
+    )
 
 
 def _thinking_config(model: str, effort: ReasoningEffort | None) -> types.ThinkingConfig | None:
@@ -49,7 +111,11 @@ class GeminiClient(BaseAIClient):
         self.settings = settings
         self._client: genai.Client | None = None
         if settings.is_gemini_configured:
-            self._client = genai.Client(api_key=settings.GEMINI_API_KEY)
+            self._client = genai.Client(
+                api_key=settings.GEMINI_API_KEY,
+                # Milliseconds. A timeout is reported as a network error (504).
+                http_options=types.HttpOptions(timeout=int(AI_REQUEST_TIMEOUT * 1000)),
+            )
 
     @property
     def client(self) -> genai.Client:
@@ -111,25 +177,7 @@ class GeminiClient(BaseAIClient):
             logger.exception("Unexpected error in Gemini generation: %s", exc)
             raise GeminiIntegrationError(f"Unexpected error: {exc}", status_code=500) from exc
 
-        usage_dict: dict[str, int] | None = None
-        usage_meta = getattr(response, "usage_metadata", None)
-        if usage_meta:
-            usage_dict = {
-                "prompt_tokens": getattr(usage_meta, "prompt_token_count", 0) or 0,
-                "candidates_tokens": getattr(usage_meta, "candidates_token_count", 0) or 0,
-                "total_tokens": getattr(usage_meta, "total_token_count", 0) or 0,
-            }
-
-        candidates = getattr(response, "candidates", None)
-        finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
-
-        return AIGenerationResult(
-            text=response.text or "",
-            provider="gemini",
-            model=target_model,
-            usage=usage_dict,
-            raw_response={"finish_reason": finish_reason} if finish_reason else None,
-        )
+        return to_result(response, target_model)
 
     @staticmethod
     def _translate_api_error(exc: errors.APIError) -> Exception:

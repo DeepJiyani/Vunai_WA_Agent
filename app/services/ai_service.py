@@ -8,6 +8,7 @@ from app.core.exceptions import ProviderNotFoundError
 from app.core.logging import get_logger
 from app.integrations.base import AIGenerationResult, BaseAIClient
 from app.integrations.claude_client import ClaudeClient
+from app.integrations.fake_client import FakeClient
 from app.integrations.gemini_client import GeminiClient
 from app.integrations.nvidia_nim_client import NvidiaNimClient
 from app.integrations.openai_client import OpenAIClient
@@ -34,13 +35,15 @@ class AIService:
         self._openrouter_client = openrouter_client or OpenRouterClient(settings)
         self._nvidia_nim_client = nvidia_nim_client or NvidiaNimClient(settings)
         self._claude_client = claude_client or ClaudeClient(settings)
+        self._fake_client = FakeClient()
 
     def get_provider_client(self, provider: str) -> BaseAIClient:
         """Resolve the client instance corresponding to the given provider name.
 
         Args:
             provider: Identifier of the provider
-                (openai, gemini, openrouter, nvidia_nim, claude).
+                (openai, gemini, openrouter, nvidia_nim, claude, or fake when the
+                LLM_PROVIDER setting allows it).
 
         Returns:
             BaseAIClient: The initialized provider client.
@@ -59,6 +62,8 @@ class AIService:
             return self._nvidia_nim_client
         if normalized in ("claude", "anthropic"):
             return self._claude_client
+        if normalized == "fake" and self.settings.LLM_PROVIDER == "fake":
+            return self._fake_client
 
         logger.warning("Requested invalid provider identifier: %s", provider)
         raise ProviderNotFoundError(provider)

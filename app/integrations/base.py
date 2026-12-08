@@ -15,11 +15,35 @@ class AIGenerationResult:
     text: str
     provider: str
     model: str
+    # Token counts. Gemini and the fake model use the names in USAGE_KEYS.
     usage: dict[str, int] | None = None
     raw_response: dict[str, Any] | None = None
     # Set when the provider's safety system declined to answer: the category if the
     # provider names one (e.g. "reasoning_extraction"), otherwise "unspecified".
     refusal: str | None = None
+    # Why the model stopped, in the provider's own words (e.g. "STOP", "MAX_TOKENS").
+    finish_reason: str | None = None
+    # The model stopped before finishing its reply (token limit or another early stop).
+    cut_off: bool = False
+
+    @property
+    def problem(self) -> "AnswerProblem | None":
+        """Why this answer can't be sent as a reply, or None if it can."""
+        if self.refusal is not None:
+            return "blocked"
+        if self.cut_off:
+            return "cut_off"
+        if not self.text.strip():
+            return "empty"
+        return None
+
+
+AnswerProblem = Literal["blocked", "cut_off", "empty"]
+
+
+# Usage names: tokens in the prompt (cached ones included), in the reply, spent on
+# thinking, served from the prompt cache, and all of them together.
+USAGE_KEYS = ("input_tokens", "output_tokens", "thinking_tokens", "cached_tokens", "total_tokens")
 
 
 @dataclass(frozen=True)

@@ -1,16 +1,16 @@
 """In-memory multi-turn conversation with one provider (used by the CLI and evals)."""
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from app.bot.prompt_loader import IST, PromptBundle, load_prompt
-from app.bot.refusal import DECLINED_PLACEHOLDER, FALLBACK_REPLY, decline_hint
+from app.bot.refusal import DECLINED_PLACEHOLDER, decline_hint
+from app.bot.reply import BotReply, ReplyFailure, generate_reply
 from app.bot.turn_hint import build_turn_hint
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ProviderNotConfiguredError
-from app.integrations.base import AIGenerationResult, BaseAIClient, ChatMessage, SystemPrompt
+from app.integrations.base import BaseAIClient, ChatMessage, SystemPrompt
 from app.services.ai_service import AIService
 
 Clock = Callable[[], datetime]
@@ -24,17 +24,6 @@ _IS_CONFIGURED: dict[str, Callable[[Settings], bool]] = {
 
 def system_clock() -> datetime:
     return datetime.now(IST)
-
-
-@dataclass(frozen=True)
-class BotReply:
-    """One bot turn plus the diagnostics needed to evaluate it."""
-
-    text: str
-    turn_hint: str
-    latency_ms: int
-    prompt_version: str
-    result: AIGenerationResult
 
 
 @dataclass
@@ -55,38 +44,36 @@ class ChatSession:
     async def send(self, user_text: str) -> BotReply:
         """Add a user message, get the bot's reply and record both in history.
 
-        If the provider declines the message, the bot sends a short decline instead of
-        an empty reply. The history keeps the decline, so follow-ups like "why not?"
-        make sense, but a placeholder replaces the declined message: kept there, it
-        gets every later turn declined too.
+        If a safety filter blocks the message, the bot asks once more for a short
+        decline. The history keeps the decline, so follow-ups like "why not?" make
+        sense, but a placeholder replaces the blocked message: kept there, it gets
+        every later turn blocked too.
+
+        Raises:
+            ReplyFailure: no usable reply. The history is unchanged, so the same
+                message can be sent again.
         """
         hint = build_turn_hint(self.history, user_text)
         user_turn = ChatMessage(role="user", content=user_text)
-
-        started = time.perf_counter()
-        result = await self._generate(hint, user_turn)
-        refusal = result.refusal
-        if refusal is not None:
-            hint = f"{hint} {decline_hint(refusal)}"
+        try:
+            reply = await self._reply(user_turn, hint)
+        except ReplyFailure as failure:
+            if failure.kind != "blocked":
+                raise
             user_turn = ChatMessage(role="user", content=DECLINED_PLACEHOLDER)
-            result = await self._generate(hint, user_turn)
-        latency_ms = round((time.perf_counter() - started) * 1000)
+            category = failure.result.refusal or "unspecified"
+            reply = await self._reply(user_turn, f"{hint} {decline_hint(category)}")
 
-        reply_text = result.text.strip() or FALLBACK_REPLY
-        self.history = [*self.history, user_turn, ChatMessage("assistant", reply_text)]
-        return BotReply(
-            text=reply_text,
+        self.history = [*self.history, user_turn, ChatMessage("assistant", reply.text)]
+        return reply
+
+    async def _reply(self, user_turn: ChatMessage, hint: str) -> BotReply:
+        return await generate_reply(
+            self.client,
+            self.bundle,
+            [*self.history, user_turn],
+            now=self.clock(),
             turn_hint=hint,
-            latency_ms=latency_ms,
-            prompt_version=self.bundle.version,
-            result=result,
-        )
-
-    async def _generate(self, hint: str, user_turn: ChatMessage) -> AIGenerationResult:
-        return await self.client.generate_chat(
-            system=self.system_prompt(hint),
-            messages=[*self.history, user_turn],
-            options=self.bundle.settings.to_chat_options(),
         )
 
 

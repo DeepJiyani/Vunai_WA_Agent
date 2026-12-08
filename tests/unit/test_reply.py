@@ -1,0 +1,114 @@
+"""generate_reply with the fake model, ChatSession on top of it, and the fake model (U4)."""
+
+from datetime import datetime
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from app.bot.chat_session import ChatSession
+from app.bot.prompt_loader import IST, load_prompt
+from app.bot.refusal import DECLINED_PLACEHOLDER
+from app.bot.reply import BotReply, ReplyFailure, generate_reply
+from app.core.config import Settings
+from app.core.exceptions import ProviderNotFoundError
+from app.integrations.base import USAGE_KEYS, AIGenerationResult, ChatMessage
+from app.integrations.fake_client import FakeClient
+from app.services.ai_service import AIService
+
+NOW = datetime(2026, 12, 11, 9, 30, tzinfo=IST)
+HISTORY = [ChatMessage(role="user", content="kem cho")]
+
+
+def gemini_result(text: str = "", **fields: Any) -> AIGenerationResult:
+    return AIGenerationResult(text=text, provider="gemini", model="m", **fields)
+
+
+async def reply_from(client: FakeClient) -> BotReply:
+    return await generate_reply(
+        client, load_prompt("gemini", "m"), HISTORY, now=NOW, turn_hint="HINT"
+    )
+
+
+async def test_a_normal_reply_is_cleaned_and_described() -> None:
+    client = FakeClient(["**Majama** che.\n- tame?"])
+    reply = await reply_from(client)
+
+    assert reply.text == "Majama che.\ntame?"
+    assert reply.turn_hint == "HINT"
+    assert reply.prompt_version == load_prompt("gemini", "m").version
+    assert reply.result.finish_reason == "STOP"
+    call = client.calls[0]
+    assert call.system and "HINT" in call.system and "9:30 AM IST" in call.system
+    assert call.messages == HISTORY
+    assert call.options.model == "m"
+
+
+@pytest.mark.parametrize(
+    ("answer", "kind"),
+    [
+        (gemini_result(text="   "), "empty"),
+        (gemini_result(text="```\n```"), "empty"),
+        (gemini_result(refusal="safety"), "blocked"),
+        (gemini_result(text="Half a sent", finish_reason="MAX_TOKENS", cut_off=True), "cut_off"),
+    ],
+)
+async def test_unusable_answers_raise_reply_failure(answer: AIGenerationResult, kind: str) -> None:
+    with pytest.raises(ReplyFailure) as failure:
+        await reply_from(FakeClient([answer]))
+    assert failure.value.kind == kind
+    assert failure.value.result is answer  # kept for the usage log
+    assert failure.value.status_code == 502  # retried like other provider failures
+
+
+async def test_provider_errors_pass_through() -> None:
+    with pytest.raises(TimeoutError):
+        await reply_from(FakeClient([TimeoutError("slow")]))
+
+
+async def test_chat_session_recovers_from_a_gemini_block() -> None:
+    decline = "Aa vishe madad nahi kari shakay."
+    client = FakeClient([gemini_result(refusal="prohibited_content"), decline])
+    session = ChatSession(client=client, bundle=load_prompt("gemini", "m"), clock=lambda: NOW)
+
+    reply = await session.send("blocked text")
+
+    assert reply.text == decline
+    assert client.calls[1].messages[-1].content == DECLINED_PLACEHOLDER
+    assert [m.content for m in session.history] == [DECLINED_PLACEHOLDER, reply.text]
+
+
+async def test_chat_session_keeps_history_unchanged_after_a_failure() -> None:
+    session = ChatSession(client=FakeClient([gemini_result()]), bundle=load_prompt("gemini", "m"))
+    with pytest.raises(ReplyFailure):
+        await session.send("hello")
+    assert session.history == []
+    assert (await session.send("hello")).text.startswith("Fake reply 2")
+
+
+async def test_fake_default_reply_quotes_the_last_message() -> None:
+    client = FakeClient()
+    long_text = "x" * 100
+    result = await client.generate_chat(None, [ChatMessage(role="user", content=long_text)])
+    assert result.text == f"Fake reply 1 to: {'x' * 40}…"
+    assert result.usage is not None and set(result.usage) == set(USAGE_KEYS)
+    assert result.usage["input_tokens"] == 25
+
+
+async def test_fake_waits_for_its_delay() -> None:
+    client = FakeClient(delay=0.01)
+    result = await client.generate_text("hi")
+    assert result.text == "Fake reply 1 to: hi"
+
+
+def test_fake_provider_is_refused_in_production() -> None:
+    with pytest.raises(ValidationError, match="not production"):
+        Settings(_env_file=None, ENVIRONMENT="production", LLM_PROVIDER="fake")  # type: ignore[call-arg]
+
+
+def test_fake_client_is_served_only_when_configured() -> None:
+    fake = Settings(_env_file=None, LLM_PROVIDER="fake")  # type: ignore[call-arg]
+    assert isinstance(AIService(fake).get_provider_client("fake"), FakeClient)
+    real = Settings(_env_file=None)  # type: ignore[call-arg]
+    with pytest.raises(ProviderNotFoundError):
+        AIService(real).get_provider_client("fake")

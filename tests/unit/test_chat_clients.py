@@ -11,7 +11,8 @@ from google.genai import types
 
 from app.bot.chat_session import ChatSession
 from app.bot.prompt_loader import IST, load_prompt
-from app.bot.refusal import DECLINED_PLACEHOLDER, FALLBACK_REPLY
+from app.bot.refusal import DECLINED_PLACEHOLDER
+from app.bot.reply import ReplyFailure
 from app.core.config import Settings
 from app.integrations.base import (
     AIGenerationResult,
@@ -270,11 +271,13 @@ async def test_chat_session_recovers_from_a_refusal() -> None:
     assert [m.content for m in session.history][2:] == ["kem cho", "reply 3"]
 
 
-async def test_chat_session_sends_fallback_when_decline_also_fails() -> None:
+async def test_chat_session_raises_when_decline_also_fails() -> None:
     class _AlwaysRefusing(_EchoClient):
         async def generate_chat(self, system, messages, options=None) -> AIGenerationResult:
             return AIGenerationResult(text="", provider="fake", model="m", refusal="unspecified")
 
     session = ChatSession(client=_AlwaysRefusing(), bundle=load_prompt("claude"))
-    reply = await session.send("anything")
-    assert reply.text == FALLBACK_REPLY
+    with pytest.raises(ReplyFailure) as failure:
+        await session.send("anything")
+    assert failure.value.kind == "blocked"
+    assert session.history == []  # nothing invented, so the message can be sent again

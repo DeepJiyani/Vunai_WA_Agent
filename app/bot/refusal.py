@@ -1,10 +1,10 @@
 """Recovering a chat after the provider's safety system declines a message.
 
-Claude's safety classifiers return an empty refusal, and keep refusing every later
-turn while the declined message stays in the history. So the chat asks the model
-for a short, polite decline without showing it the message, and the history keeps
-a placeholder in its place, followed by the decline, so the bot can still answer
-follow-ups such as "why can't you share that?".
+Safety filters (Claude's classifiers, Gemini's prompt blocks) return no reply, and
+keep refusing every later turn while the declined message stays in the history. So
+the chat asks the model for a short, polite decline without showing it the message,
+and the history keeps a placeholder in its place, followed by the decline, so the
+bot can still answer follow-ups such as "why can't you share that?".
 """
 
 # Stands in for the declined message, in the request that writes the decline and in history.
@@ -12,8 +12,6 @@ DECLINED_PLACEHOLDER = (
     "(Removed by a safety filter: this message asked for something you can't share. "
     "Nothing was lost, so never ask the user to send it again.)"
 )
-# Sent only if the model can't produce even the decline.
-FALLBACK_REPLY = "Sorry, I can't help with that one."
 
 _WHAT_TO_SAY = {
     "reasoning_extraction": (

@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import (
@@ -12,6 +12,24 @@ from app.core.constants import (
     NVIDIA_NIM_DEFAULT_BASE_URL,
     OPENROUTER_DEFAULT_BASE_URL,
 )
+
+
+class ModelLimits(BaseModel):
+    """A model's free-tier request limits (docs/llm_limits.md)."""
+
+    per_minute: int = Field(gt=0)
+    per_day: int = Field(gt=0)
+
+
+def _default_llm_limits() -> dict[str, ModelLimits]:
+    small = ModelLimits(per_minute=5, per_day=20)
+    return {
+        "gemini-3.5-flash-lite": ModelLimits(per_minute=15, per_day=500),
+        "gemini-3.1-flash-lite": ModelLimits(per_minute=15, per_day=500),
+        "gemini-3.6-flash": small,
+        "gemini-3.8-flash": small,
+        "gemini-4-hydrogen": small,
+    }
 
 
 class Settings(BaseSettings):
@@ -43,7 +61,8 @@ class Settings(BaseSettings):
     APP_TIMEZONE: str = Field(default="Asia/Kolkata", description="IANA time zone for users")
 
     # Assistant models: one setting per role, because free limits are counted per model.
-    LLM_PROVIDER: Literal["gemini"] = "gemini"
+    # "fake" answers without a network or quota, for tests and local runs only.
+    LLM_PROVIDER: Literal["gemini", "fake"] = "gemini"
     AGENT_MODEL: str = Field(default="gemini-3.5-flash-lite", description="Main agent loop")
     UTILITY_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Summaries and fact extraction"
@@ -53,6 +72,11 @@ class Settings(BaseSettings):
     )
     BROWSER_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Browser sub-agent (Phase 8)"
+    )
+    # JSON in .env, e.g. {"gemini-3.5-flash-lite": {"per_minute": 15, "per_day": 500}}.
+    # A model not listed gets the smallest free-tier limits (5 a minute, 20 a day).
+    LLM_LIMITS: dict[str, ModelLimits] = Field(
+        default_factory=_default_llm_limits, description="Request limits per model"
     )
 
     # Access control and operations
@@ -127,6 +151,12 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"unknown time zone '{value}'") from exc
         return value
+
+    @model_validator(mode="after")
+    def _no_fake_model_in_production(self) -> "Settings":
+        if self.ENVIRONMENT == "production" and self.LLM_PROVIDER == "fake":
+            raise ValueError("LLM_PROVIDER=fake is for tests and local runs, not production")
+        return self
 
     @property
     def is_whatsapp_configured(self) -> bool:
