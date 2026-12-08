@@ -15,6 +15,8 @@ ALLOWED_WITHOUT_USER: dict[str, str] = {
     "llm_calls": "model-call counters and token usage, no content; user_id is set to NULL "
     "on delete so today's rate-limit counts stay correct",
     "service_heartbeats": "when each service process started and was last seen; no user data",
+    "deleted_contacts": "keyed hashes of numbers whose owner asked for deletion; it must "
+    "outlive the user so the number is not invited again by mistake, and holds no user data",
 }
 
 _TABLES = """

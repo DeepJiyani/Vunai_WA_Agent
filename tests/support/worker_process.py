@@ -21,7 +21,7 @@ START_TIMEOUT_S = 60.0
 
 @dataclass
 class WorkerProcess:
-    database_url: str  # with ?search_path=<the test's schema>
+    database_url: str  # with ?search_path=<the test's schema>,public
     meta_url: str
     log_file: Path
 

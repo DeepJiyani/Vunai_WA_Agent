@@ -8,6 +8,7 @@ import pytest
 from app.core.config import Settings
 from app.db.repos import users
 from scripts import add_user
+from tests.db.conftest import search_path
 
 
 @pytest.fixture
@@ -15,7 +16,7 @@ def point_at_test_schema(
     monkeypatch: pytest.MonkeyPatch, test_dsn: str, schema_name: str, db: asyncpg.Connection
 ) -> None:
     """Run the script against the migrated throwaway schema."""
-    dsn = f"{test_dsn}?options=-csearch_path%3D{schema_name}"
+    dsn = f"{test_dsn}?options=-csearch_path%3D{search_path(schema_name)}"
     settings = Settings(_env_file=None, DATABASE_URL=dsn)  # type: ignore[call-arg]
     monkeypatch.setattr(add_user, "get_settings", lambda: settings)
 

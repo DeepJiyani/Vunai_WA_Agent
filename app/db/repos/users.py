@@ -13,7 +13,8 @@ import asyncpg
 from app.db.pool import Connection
 
 # "unknown" is allowed by the table but no longer used: only invited numbers get a row.
-UserStatus = Literal["unknown", "invited", "active", "blocked"]
+# "stopped" is a user who sent STOP: ignored like a blocked one until they send START.
+UserStatus = Literal["unknown", "invited", "active", "blocked", "stopped"]
 Language = Literal["gu", "hi", "en"]
 
 _COLUMNS = "id, phone, wa_user_id, status, display_name, language, timezone"

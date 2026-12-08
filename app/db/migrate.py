@@ -83,8 +83,14 @@ def load_migrations(directory: Path = MIGRATIONS_DIR) -> list[Migration]:
 
 
 async def _history(conn: Connection) -> dict[int, asyncpg.Record]:
-    """Applied migrations by version; empty if the table does not exist yet."""
-    exists = await conn.fetchval("SELECT to_regclass('schema_migrations') IS NOT NULL")
+    """Applied migrations by version; empty if the table does not exist yet.
+
+    Only the schema that new tables go into counts (the first on the search path), so
+    a history table in a later schema on the path is never taken for this one's.
+    """
+    exists = await conn.fetchval(
+        "SELECT to_regclass(quote_ident(current_schema()) || '.schema_migrations') IS NOT NULL"
+    )
     if not exists:
         return {}
     rows = await conn.fetch("SELECT version, name, checksum, applied_at FROM schema_migrations")

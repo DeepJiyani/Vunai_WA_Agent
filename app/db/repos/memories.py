@@ -1,0 +1,124 @@
+"""The ``memories`` table: lasting facts about a user.
+
+Facts are in plain English with names in their original script. A fact is added or
+replaced in place, never deleted on its own; all of a user's facts go with the user.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, cast
+
+import asyncpg
+
+from app.db.pool import Connection
+
+MemoryKind = Literal["profile", "preference", "fact"]
+KINDS: tuple[MemoryKind, ...] = ("profile", "preference", "fact")
+MAX_TEXT_CHARS = 300  # the table's own limit; the extractor keeps facts shorter
+
+COLUMNS = "id, user_id, kind, text, importance, source_session_id, updated_at"
+
+
+@dataclass(frozen=True)
+class Memory:
+    id: int
+    user_id: int
+    kind: MemoryKind
+    text: str
+    importance: int  # 1 to 5
+    source_session_id: int | None
+    updated_at: datetime
+
+
+def from_row(row: asyncpg.Record) -> Memory:
+    return Memory(
+        id=row["id"],
+        user_id=row["user_id"],
+        kind=cast(MemoryKind, row["kind"]),
+        text=row["text"],
+        importance=row["importance"],
+        source_session_id=row["source_session_id"],
+        updated_at=row["updated_at"],
+    )
+
+
+async def add(
+    conn: Connection,
+    *,
+    user_id: int,
+    kind: MemoryKind,
+    text: str,
+    importance: int,
+    source_session_id: int | None = None,
+) -> Memory:
+    row = await conn.fetchrow(
+        f"""
+        INSERT INTO memories (user_id, kind, text, importance, source_session_id)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING {COLUMNS}
+        """,
+        user_id,
+        kind,
+        text,
+        importance,
+        source_session_id,
+    )
+    assert row is not None  # an insert always returns its row
+    return from_row(row)
+
+
+async def replace(
+    conn: Connection,
+    memory_id: int,
+    *,
+    user_id: int,
+    kind: MemoryKind,
+    text: str,
+    importance: int,
+    source_session_id: int | None = None,
+) -> bool:
+    """Change one of the user's facts in place; False if the user has no such fact.
+
+    Its embeddings describe the old text, so they are deleted; they are made again
+    for the new text.
+    """
+    changed = await conn.fetchval(
+        """
+        UPDATE memories
+        SET kind = $3, text = $4, importance = $5, source_session_id = $6, updated_at = now()
+        WHERE id = $1 AND user_id = $2
+        RETURNING id
+        """,
+        memory_id,
+        user_id,
+        kind,
+        text,
+        importance,
+        source_session_id,
+    )
+    if changed is None:
+        return False
+    await conn.execute("DELETE FROM memory_embeddings WHERE memory_id = $1", memory_id)
+    return True
+
+
+async def list_for_user(
+    conn: Connection, user_id: int, kinds: Sequence[MemoryKind] = KINDS
+) -> list[Memory]:
+    """The user's facts of these kinds: most important first, then the latest."""
+    rows = await conn.fetch(
+        f"""
+        SELECT {COLUMNS} FROM memories
+        WHERE user_id = $1 AND kind = ANY($2::text[])
+        ORDER BY importance DESC, updated_at DESC, id DESC
+        """,
+        user_id,
+        list(kinds),
+    )
+    return [from_row(row) for row in rows]
+
+
+async def count(conn: Connection, user_id: int) -> int:
+    found = await conn.fetchval("SELECT count(*) FROM memories WHERE user_id = $1", user_id)
+    return found or 0

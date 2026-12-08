@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.startup_checks import worker_config_problems
 from app.db.migrate import MigrationError
 from app.worker.wakeup import AnotherWorkerRunning
+from tests.db.conftest import search_path
 from tests.db.helpers import active_user, value
 from tests.support.chat import incoming, until
 
@@ -27,7 +28,7 @@ def worker_settings(
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         ENVIRONMENT="testing",
-        DATABASE_URL=f"{test_dsn}?search_path={schema_name}",
+        DATABASE_URL=f"{test_dsn}?search_path={search_path(schema_name)}",
         LLM_PROVIDER="fake",
         WHATSAPP_DRY_RUN=True,
         CHAT_QUIET_SECONDS=0,

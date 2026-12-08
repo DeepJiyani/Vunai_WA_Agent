@@ -18,6 +18,7 @@ from app.db.repos import heartbeats, users
 from app.messaging.inbound import save_status
 from app.messaging.parse import OutboundRef, StatusUpdate
 from scripts import _webhooks as wh
+from tests.db.conftest import search_path
 from tests.db.helpers import active_user, row, value
 from tests.support.chat import incoming
 from tests.support.fake_meta import FakeMeta
@@ -39,7 +40,7 @@ def worker(
     db: asyncpg.Connection, test_dsn: str, schema_name: str, meta: FakeMeta, tmp_path: Path
 ) -> WorkerProcess:
     return WorkerProcess(
-        f"{test_dsn}?search_path={schema_name}", meta.base_url, tmp_path / "worker.log"
+        f"{test_dsn}?search_path={search_path(schema_name)}", meta.base_url, tmp_path / "worker.log"
     )
 
 

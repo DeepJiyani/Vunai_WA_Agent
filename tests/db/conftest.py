@@ -1,7 +1,9 @@
 """Fixtures for tests that need the real Postgres test database.
 
 These tests never skip: if Postgres is not running they fail with a hint.
-Each test gets its own throwaway schema, dropped afterwards.
+Each test gets its own throwaway schema, dropped afterwards. The search path is that
+schema and then ``public``, where the ``vector`` extension lives, as it does in the
+real database. Tables are always created in the test's own schema.
 """
 
 import uuid
@@ -50,6 +52,11 @@ async def connect(dsn: str) -> asyncpg.Connection:
     return connection
 
 
+def search_path(schema: str) -> str:
+    """The test's own schema first, then ``public`` for the ``vector`` type."""
+    return f"{schema},public"
+
+
 @pytest.fixture
 def schema_name() -> str:
     return f"t_{uuid.uuid4().hex[:12]}"
@@ -57,10 +64,12 @@ def schema_name() -> str:
 
 @pytest.fixture
 async def conn(test_dsn: str, schema_name: str) -> AsyncGenerator[asyncpg.Connection, None]:
-    """A connection whose search_path is a fresh, empty schema."""
+    """A connection whose search_path starts with a fresh, empty schema."""
     connection = await connect(test_dsn)
+    # Without this the first migration would put the extension into the throwaway schema.
+    await connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
     await connection.execute(f'CREATE SCHEMA "{schema_name}"')
-    await connection.execute(f'SET search_path TO "{schema_name}"')
+    await connection.execute(f'SET search_path TO "{schema_name}", public')
     try:
         yield connection
     finally:
@@ -83,7 +92,7 @@ async def _schema_pool(
         app_name="wa_agent_tests",
         max_size=6,
         server_settings=server_settings,
-        search_path=schema_name,
+        search_path=search_path(schema_name),
     )
     try:
         yield pool

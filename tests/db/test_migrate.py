@@ -34,7 +34,12 @@ async def applied_versions(conn: asyncpg.Connection) -> list[int]:
 
 
 async def table_exists(conn: asyncpg.Connection, name: str) -> bool:
-    return bool(await conn.fetchval("SELECT to_regclass($1) IS NOT NULL", name))
+    """Whether the test's own schema has the table (``public`` is on the path too)."""
+    return bool(
+        await conn.fetchval(
+            "SELECT to_regclass(quote_ident(current_schema()) || '.' || $1) IS NOT NULL", name
+        )
+    )
 
 
 async def test_empty_database_gets_every_migration(conn: asyncpg.Connection) -> None:
@@ -124,3 +129,22 @@ async def test_real_migrations_apply_cleanly(conn: asyncpg.Connection) -> None:
     assert [m.version for m in await run_migrations(conn, real)] == [m.version for m in real]
     assert await conn.fetchval("SELECT count(*) FROM pg_extension WHERE extname = 'vector'") == 1
     await assert_schema_current(conn, real)
+
+
+async def test_a_history_table_later_on_the_search_path_is_not_used(
+    conn: asyncpg.Connection, schema_name: str
+) -> None:
+    other = f"{schema_name}_other"
+    await conn.execute(f'CREATE SCHEMA "{other}"')
+    try:
+        await conn.execute(f'SET search_path TO "{other}"')
+        await run_migrations(conn, [M1])  # the other schema has its own history
+        await conn.execute(f'SET search_path TO "{schema_name}", "{other}"')
+
+        mine = make(1, "mine", "CREATE TABLE mine (id int PRIMARY KEY);")
+        assert await pending_migrations(conn, [mine]) == [mine]
+        await run_migrations(conn, [mine])
+        assert await applied_versions(conn) == [1]
+        assert await conn.fetchval("SELECT name FROM schema_migrations") == "mine"
+    finally:
+        await conn.execute(f'DROP SCHEMA "{other}" CASCADE')

@@ -78,6 +78,38 @@ async def test_evals_stop_at_their_share_and_chat_goes_on(
     assert stopped.value.resets_at == full.resets_at
 
 
+async def test_memory_work_stops_at_its_share_and_chat_goes_on(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    await add_calls(db, 9)
+    shared = limiter(worker_pool, per_day=10)
+    assert isinstance(await shared.try_acquire(MODEL, "memory"), DayFull)
+    chat = await shared.try_acquire(MODEL, "chat")
+    assert isinstance(chat, int)
+    assert await value(db, "SELECT purpose FROM llm_calls WHERE id = $1", chat) == "chat"
+
+
+async def test_embeddings_count_under_their_own_model(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    embedding_model = "embedding-test"
+    shared = LlmLimiter(
+        worker_pool,
+        {
+            MODEL: ModelLimits(per_minute=1, per_day=10),
+            embedding_model: ModelLimits(per_minute=100, per_day=1000),
+        },
+    )
+    client = LimitedClient(FakeClient(), shared, purpose="embed")
+    for _ in range(3):
+        await client.embed(["a fact"], model=embedding_model, task="document")
+
+    counted = await db.fetch("SELECT purpose, model, status FROM llm_calls")
+    assert {tuple(r) for r in counted} == {("embed", embedding_model, "ok")} and len(counted) == 3
+    # The chat model's single call a minute is still free.
+    assert isinstance(await shared.try_acquire(MODEL, "chat"), int)
+
+
 async def test_a_429_per_minute_pauses_and_a_429_per_day_stops(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
