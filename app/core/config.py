@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     ADMIN_API_KEY: str = Field(
         default="", description="X-Admin-Key for admin routes; empty closes them to everyone"
     )
+    DATA_HASH_KEY: str = Field(
+        default="",
+        description="Key of the hashes kept of deleted users' numbers; "
+        "python -m scripts.init_env creates it",
+    )
     DOCS_ENABLED: bool = Field(default=False, description="Serve /docs, /redoc, /openapi.json")
     LOG_DIR: str = Field(default="", description="Also write rotating log files here")
 

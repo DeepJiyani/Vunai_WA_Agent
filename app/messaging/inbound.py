@@ -16,11 +16,13 @@ import asyncpg
 
 from app.core.logging import get_logger
 from app.db.repos import conversations, events, messages, outbound, users
+from app.messaging import commands
 from app.messaging.parse import InboundMessage, StatusUpdate
 
 logger = get_logger("messaging.inbound")
 
 SaveOutcome = Literal["saved", "duplicate", "ignored"]
+RESUMED = "resumed"  # in the event of the START that made a stopped user active again
 
 
 @dataclass(frozen=True)
@@ -32,13 +34,21 @@ class SavedMessage:
 async def save_message(pool: asyncpg.Pool, message: InboundMessage) -> SavedMessage:
     """Save one incoming message from an invited user and put it in their inbox.
 
-    A message from anyone else (never invited, or blocked) is ignored: nothing is
-    stored and nothing is ever sent, so chats that people handle by hand on the same
-    WhatsApp number are left alone.
+    A message from anyone else (never invited, blocked, or stopped) is ignored:
+    nothing is stored and nothing is ever sent, so chats that people handle by hand
+    on the same WhatsApp number are left alone. One exception: the exact word START
+    from a user who sent STOP makes them active again; the worker answers it with a
+    fixed text.
     """
     async with pool.acquire() as conn, conn.transaction():
         user = await users.find(conn, wa_user_id=message.wa_user_id, phone=message.phone)
-        if user is None or user.status not in users.SERVED_STATUSES:
+        if user is None:
+            return SavedMessage("ignored")
+        resumed = user.status == "stopped" and _is_start(message)
+        if resumed:
+            await users.set_status_by_id(conn, user.id, "active")
+            logger.info("User %s sent START and is active again", user.id)
+        elif user.status not in users.SERVED_STATUSES:
             return SavedMessage("ignored")
 
         await users.fill_identity(conn, user.id, wa_user_id=message.wa_user_id, phone=message.phone)
@@ -60,8 +70,18 @@ async def save_message(pool: asyncpg.Pool, message: InboundMessage) -> SavedMess
             return SavedMessage("duplicate", user.id)
 
         await conversations.note_user_message(conn, user.id, message.sent_at)
-        await events.insert(conn, user_id=user.id, kind="message", message_id=message_id)
+        await events.insert(
+            conn,
+            user_id=user.id,
+            kind="message",
+            message_id=message_id,
+            payload={RESUMED: True} if resumed else None,
+        )
         return SavedMessage("saved", user.id)
+
+
+def _is_start(message: InboundMessage) -> bool:
+    return message.type == "text" and commands.detect(message.text or "") == "start"
 
 
 async def save_status(pool: asyncpg.Pool, status: StatusUpdate) -> str | None:

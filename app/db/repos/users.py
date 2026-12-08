@@ -117,14 +117,21 @@ async def invite(
     phone: str,
     display_name: str | None = None,
     language: Language | None = None,
+    force: bool = False,
 ) -> User:
-    """Invite a phone number. An active user stays active; anyone else becomes invited."""
+    """Invite a phone number. An active user stays active; anyone else becomes invited.
+
+    A user who sent STOP stays stopped, unless ``force``: their wish is not undone
+    by accident.
+    """
     row = await conn.fetchrow(
         f"""
         INSERT INTO users (phone, status, display_name, language)
         VALUES ($1, 'invited', $2, $3)
         ON CONFLICT (phone) DO UPDATE
-        SET status = CASE WHEN users.status = 'active' THEN 'active' ELSE 'invited' END,
+        SET status = CASE WHEN users.status = 'active' THEN 'active'
+                          WHEN users.status = 'stopped' AND NOT $4 THEN 'stopped'
+                          ELSE 'invited' END,
             display_name = COALESCE(EXCLUDED.display_name, users.display_name),
             language = COALESCE(EXCLUDED.language, users.language)
         RETURNING {_COLUMNS}
@@ -132,6 +139,7 @@ async def invite(
         phone,
         display_name,
         language,
+        force,
     )
     assert row is not None  # an upsert always returns its row
     return _user(row)
@@ -142,6 +150,15 @@ async def set_status(conn: Connection, *, phone: str, status: UserStatus) -> Use
         f"UPDATE users SET status = $2 WHERE phone = $1 RETURNING {_COLUMNS}", phone, status
     )
     return _user(row) if row else None
+
+
+async def set_status_by_id(conn: Connection, user_id: int, status: UserStatus) -> None:
+    await conn.execute("UPDATE users SET status = $2 WHERE id = $1", user_id, status)
+
+
+async def delete(conn: Connection, user_id: int) -> None:
+    """Delete the user's row. Every table that holds their data is deleted with it."""
+    await conn.execute("DELETE FROM users WHERE id = $1", user_id)
 
 
 async def list_all(conn: Connection) -> list[UserSummary]:

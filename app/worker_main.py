@@ -75,6 +75,7 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) 
             model=FAKE_MODEL if fake else settings.EMBEDDING_MODEL,
             dimensions=settings.EMBEDDING_DIMENSIONS,
         ),
+        data_hash_key=settings.DATA_HASH_KEY,
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,

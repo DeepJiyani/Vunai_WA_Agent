@@ -10,7 +10,12 @@ import pytest
 
 from app import worker_main
 from app.core.config import Settings
-from app.core.startup_checks import worker_config_problems
+from app.core.startup_checks import (
+    ConfigError,
+    check_worker_config,
+    config_problems,
+    worker_config_problems,
+)
 from app.db.migrate import MigrationError
 from app.worker.wakeup import AnotherWorkerRunning
 from tests.db.conftest import search_path
@@ -102,12 +107,34 @@ def test_the_worker_needs_a_model_and_a_way_to_send() -> None:
             WHATSAPP_APP_SECRET="s",
             WHATSAPP_VERIFY_TOKEN="v",
             DATABASE_URL="postgresql://x/y",
-            **extra,  # type: ignore[arg-type]
+            **{"DATA_HASH_KEY": "k" * 32, **extra},  # type: ignore[arg-type]
         )
 
     problems = worker_config_problems(settings())
     assert len(problems) == 2 and "GEMINI_API_KEY" in problems[0] and "META_ACCESS" in problems[1]
     assert worker_config_problems(settings(LLM_PROVIDER="fake", WHATSAPP_DRY_RUN=True)) == []
+
+
+def test_the_worker_refuses_to_start_without_the_data_hash_key() -> None:
+    def settings(key: str) -> Settings:
+        return Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            ENVIRONMENT="development",
+            WHATSAPP_APP_SECRET="s",
+            WHATSAPP_VERIFY_TOKEN="v",
+            DATABASE_URL="postgresql://x/y",
+            LLM_PROVIDER="fake",
+            WHATSAPP_DRY_RUN=True,
+            DATA_HASH_KEY=key,
+        )
+
+    for missing in ("", "too-short"):
+        problems = worker_config_problems(settings(missing))
+        assert len(problems) == 1 and "DATA_HASH_KEY" in problems[0]
+        assert "init_env" in problems[0]
+    with pytest.raises(ConfigError, match="DATA_HASH_KEY"):
+        check_worker_config(settings(""))
+    assert config_problems(settings("")) == []  # the API does not need the key
 
 
 def test_crash_points_are_for_development_only(monkeypatch: pytest.MonkeyPatch) -> None:

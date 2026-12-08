@@ -53,6 +53,46 @@ async def note_user_message(conn: Connection, user_id: int, sent_at: datetime) -
     )
 
 
+async def pending_command(conn: Connection, user_id: int) -> str | None:
+    """The command that waits for the user's confirmation, unless its time is over."""
+    return await conn.fetchval(
+        """
+        SELECT pending_command FROM conversations
+        WHERE user_id = $1 AND pending_command_expires_at > now()
+        """,
+        user_id,
+    )
+
+
+async def set_pending_command(
+    conn: Connection, user_id: int, command: str, *, minutes: int
+) -> None:
+    """``command`` now waits for the user's confirmation, for ``minutes``."""
+    await conn.execute(
+        """
+        UPDATE conversations
+        SET pending_command = $2,
+            pending_command_expires_at = now() + make_interval(mins => $3)
+        WHERE user_id = $1
+        """,
+        user_id,
+        command,
+        minutes,
+    )
+
+
+async def clear_pending_command(conn: Connection, user_id: int) -> None:
+    """Nothing waits for a confirmation any more (it was given, or the user moved on)."""
+    await conn.execute(
+        """
+        UPDATE conversations
+        SET pending_command = NULL, pending_command_expires_at = NULL
+        WHERE user_id = $1 AND pending_command IS NOT NULL
+        """,
+        user_id,
+    )
+
+
 async def claim_next(
     conn: Connection,
     *,

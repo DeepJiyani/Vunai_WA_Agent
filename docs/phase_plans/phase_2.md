@@ -766,6 +766,15 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - **Facts are embedded in one request** right after the close, with a limit of 20 seconds. Housekeeping embeds up to 100 facts a run that have no vector of the current model. A vector is only saved if the fact still has the text that was embedded.
   - **Utility calls (3.9)** use temperature 0 and the model's own thinking setting, not 0.2 and "low". On real summaries, "low" was quicker (1 to 6 seconds against 3 to 18) but wrote a Gujarati name with Hindi vowel signs in two of four; without it none of seven did. A close is not in a hurry.
   - The summary prompt now asks for the date in place of "tomorrow" with an example; before that, real summaries wrote "the following day".
+- **Step 12 (9 December).** The privacy commands as built, with what section 3.10 left open:
+  - **A command is not part of the conversation.** Its message gets the type `command`. The model never reads it, and it is not used for the summary or the facts.
+  - **Several messages in one turn.** If any of them is STOP, the turn is a STOP. YES confirms only when it is the one message of the turn: "yes" with another message next to it cancels the request, and the messages are answered normally.
+  - **A request that was not confirmed.** The reply to the next message gets a note for the model: nothing was deleted, do not say so.
+  - **The near-command hint (3.5)** is one note. It is added when a message has a stop word ("stop", "unsubscribe", "bandh", "band" and the same in both scripts), or a word for the data together with a word for deleting it. It tells the model to name the two exact commands and never to say that something was stopped or deleted.
+  - **STOP while a delete waits** stops the user and deletes nothing. The request is dropped.
+  - **A stopped number and `add_user.py`.** A plain invite leaves a stopped number stopped and says so. `--force` makes it active again. `--force` on a number that asked for deletion also removes its marker.
+  - **`DATA_HASH_KEY` is required.** The worker does not start without a key of at least 32 characters, and `add_user.py` needs it to check the marker. `scripts/init_env.py` creates one. If the key is ever changed, the old markers no longer match any number.
+  - **The marker** holds a hash of the phone number, and one of the Meta user ID when it is known. Nothing else of the user is kept.
 
 ## 10. Day-by-day schedule
 

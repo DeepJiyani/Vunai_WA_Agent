@@ -34,9 +34,9 @@ from app.integrations.whatsapp_client import SendOutcome
 from app.memory import retrieval
 from app.memory.embedder import Embedder
 from app.memory.sessions import attach_messages
-from app.messaging import fallbacks
+from app.messaging import commands, fallbacks
 from app.messaging.outbound import Outbox
-from app.worker import model_call, session_work
+from app.worker import command_turn, model_call, session_work
 
 logger = get_logger("worker.turn")
 
@@ -85,6 +85,7 @@ class TurnDeps:
     context_token_budget: int  # the whole input of one chat call
     utility_model: str  # writes the summaries and picks the facts
     embedder: Embedder  # vectors of the facts, and of a message that searches them
+    data_hash_key: str  # for the marker a deleted user leaves behind
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
@@ -140,12 +141,17 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
             session = await attach_messages(conn, user.id, gap=deps.session_gap)
     if not batch:  # no message waits: no model call, no "read" mark
         return await session_work.close_due_session(deps, claim)
+    if command_turn.wants_deletion(batch):  # confirmed earlier; its last text is out
+        return await command_turn.delete_now(deps, claim, user)
     session_id = session.id if session else None
 
     chat = [m for m in inbound if m.type not in context.SILENT_TYPES]
     if not chat:  # only reactions and the like: nothing to answer
         await _commit(deps, claim, event_ids, body=None, session_id=session_id)
         return 0
+    command = await command_turn.run_command(deps, claim, user, outbox, batch, chat)
+    if not isinstance(command, command_turn.NotACommand):
+        return command
 
     typed = "\n".join(m.text for m in chat if m.text)
     language = fallbacks.language_for(user.language, typed)
@@ -165,7 +171,9 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         # The read mark and "typing" go out while the model works, not before it.
         read = asyncio.ensure_future(deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=True))
         try:
-            outcome = await _model_reply(deps, user, chat, typed, language, earlier_turns, session)
+            outcome = await _model_reply(
+                deps, user, chat, typed, language, earlier_turns, session, command.note
+            )
             await read
         finally:
             read.cancel()  # only matters if the turn was stopped meanwhile
@@ -206,6 +214,7 @@ async def _model_reply(
     language: users.Language,
     earlier_turns: int,
     session: Session | None,
+    command_note: str | None,
 ) -> Answer | RetryLater:
     """The model's reply, a fixed text if it cannot give one, or "try again later".
 
@@ -243,6 +252,8 @@ async def _model_reply(
         [
             context.delay_note(now, latest.sent_at, deps.late_reply_minutes),
             context.quoted_note(quoted) if quoted else None,
+            command_note,
+            commands.privacy_hint(typed),
         ],
     )
     client = model_call.chat_client(deps.model, deps.limiter, user.id)
@@ -292,6 +303,8 @@ async def _commit(
             draft_id = await outbound.create_draft(
                 conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id
             )
+        # Whatever waited for a YES is off: the user wrote something else.
+        await conversations.clear_pending_command(conn, claim.user_id)
         handled = await events.mark_processed(conn, claim.user_id, event_ids, error=error)
         if handled != len(event_ids):
             raise RuntimeError(

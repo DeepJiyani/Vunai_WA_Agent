@@ -38,6 +38,7 @@ class WorkerProcess:
             "WHATSAPP_APP_SECRET": "test-app-secret",
             "WHATSAPP_VERIFY_TOKEN": "test-verify-token",
             "ADMIN_API_KEY": "",
+            "DATA_HASH_KEY": "test-data-hash-key-" * 2,
             "LOG_DIR": "",
             "LOG_LEVEL": "INFO",
             "CHAT_QUIET_SECONDS": "0",

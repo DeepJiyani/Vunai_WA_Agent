@@ -12,6 +12,7 @@ Role = Literal["user", "assistant"]
 # More rows than any token budget holds; the context builder picks from them.
 HISTORY_ROWS = 400
 SESSION_ROWS = 2_000  # the most one session close reads
+COMMAND_TYPE = "command"  # a message that code handled as a command (STOP, YES, ...)
 _HISTORY_COLUMNS = "m.id, m.role, m.type, m.text, m.reply_to_wa_id, m.sent_at, m.created_at"
 # Our replies that never reached the user (failed, held, unknown, or not sent yet)
 # are not part of the conversation: the model must not think it said them.
@@ -224,13 +225,23 @@ async def set_session(conn: Connection, message_ids: list[int], session_id: int)
 
 
 async def user_texts(conn: Connection, session_id: int) -> list[str]:
-    """What the user typed in this session, oldest first."""
+    """What the user typed in this session, oldest first, without commands."""
     rows = await conn.fetch(
         """
         SELECT text FROM messages
-        WHERE session_id = $1 AND role = 'user' AND text IS NOT NULL
+        WHERE session_id = $1 AND role = 'user' AND text IS NOT NULL AND type <> $2
         ORDER BY id
         """,
         session_id,
+        COMMAND_TYPE,
     )
     return [r["text"] for r in rows]
+
+
+async def mark_as_commands(conn: Connection, message_ids: list[int]) -> None:
+    """These messages were commands (STOP, YES, ...): they are no part of the chat."""
+    await conn.execute(
+        "UPDATE messages SET type = $2 WHERE id = ANY($1::bigint[]) AND role = 'user'",
+        message_ids,
+        COMMAND_TYPE,
+    )

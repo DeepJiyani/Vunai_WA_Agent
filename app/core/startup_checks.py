@@ -7,6 +7,7 @@ working without Meta keys or a database.
 from app.core.config import Settings
 
 MIN_ADMIN_KEY_LENGTH = 32
+MIN_HASH_KEY_LENGTH = 32
 
 
 class ConfigError(Exception):
@@ -43,6 +44,12 @@ def worker_config_problems(settings: Settings) -> list[str]:
         return problems
     if settings.LLM_PROVIDER == "gemini" and not settings.GEMINI_API_KEY:
         problems.append("GEMINI_API_KEY is required (or LLM_PROVIDER=fake for a local run)")
+    if len(settings.DATA_HASH_KEY) < MIN_HASH_KEY_LENGTH:
+        problems.append(
+            f"DATA_HASH_KEY is required ({MIN_HASH_KEY_LENGTH} characters or more): a user "
+            "who asks for deletion leaves a keyed hash of their number. "
+            "Run: python -m scripts.init_env"
+        )
     if not settings.WHATSAPP_DRY_RUN and not settings.is_whatsapp_configured:
         problems.append(
             "META_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID are required to send replies "

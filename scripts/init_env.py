@@ -45,6 +45,7 @@ def missing_lines(text: str) -> list[str]:
         "DATABASE_URL": f"postgresql://{DB_USER}:{password}@{DB_HOST}:{port}/wa_agent",
         "TEST_DATABASE_URL": f"postgresql://{DB_USER}:{password}@{DB_HOST}:{port}/wa_agent_test",
         "ADMIN_API_KEY": secrets.token_urlsafe(32),
+        "DATA_HASH_KEY": secrets.token_urlsafe(32),
     }
     return [f"{key}={value}" for key, value in wanted.items() if key not in keys]
 

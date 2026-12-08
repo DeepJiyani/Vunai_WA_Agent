@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from app.bot.prompt_loader import PromptBundle
 from app.bot.tokens import estimate_tokens
 from app.bot.turn_hint import build_turn_hint
-from app.db.repos.messages import HistoryMessage
+from app.db.repos.messages import COMMAND_TYPE, HistoryMessage
 from app.integrations.base import ChatMessage
 
 # The parts of the budget, in tokens. Gemini counts the fixed prompt (system.md with
@@ -40,8 +40,9 @@ PLACEHOLDERS = {
     "contacts": "[contact card]",
     "unsupported": "[a message type you cannot read]",
 }
-# Reactions and system notices are never part of the conversation.
-SILENT_TYPES = frozenset({"reaction", "system", "request_welcome"})
+# Reactions, system notices and commands that code handled (STOP, YES, ...) are
+# never part of the conversation.
+SILENT_TYPES = frozenset({"reaction", "system", "request_welcome", COMMAND_TYPE})
 QUOTE_CHARS = 300
 
 

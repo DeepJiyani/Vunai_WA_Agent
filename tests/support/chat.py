@@ -20,6 +20,7 @@ from app.worker.turn import TurnDeps, WhatsApp
 
 _ids = itertools.count(1)
 EMBEDDING_DIMENSIONS = 512  # of the fake embeddings: two different words rarely collide
+DATA_HASH_KEY = "a-key-for-tests-only-" * 2
 
 
 async def incoming(
@@ -78,6 +79,7 @@ def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> Tu
         context_token_budget=6000,
         utility_model=FAKE_MODEL,
         embedder=embedder,
+        data_hash_key=DATA_HASH_KEY,
         session_gap=timedelta(minutes=45),
         late_reply_minutes=15,
         doubt_grace_seconds=120,
