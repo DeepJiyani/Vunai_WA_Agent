@@ -7,9 +7,11 @@ import asyncpg
 from app.db.pool import Connection
 from app.db.repos import events, jobs
 from app.db.repos.jobs import Job
-from app.scheduler.handlers import HANDLERS, HOUSEKEEPING, schedule_housekeeping
+from app.integrations.fake_client import FakeClient
+from app.scheduler.handlers import HOUSEKEEPING, handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import Finish, JobsLoop
 from tests.db.helpers import active_user, row, value
+from tests.support.chat import fake_embedder
 
 
 async def count(db: asyncpg.Connection, sql: str, *args: object) -> int:
@@ -139,7 +141,10 @@ async def test_housekeeping_tidies_model_calls_and_schedules_tomorrow(
     await schedule_housekeeping(db)  # a second worker start adds nothing
     assert await count(db, "jobs") == 1
 
-    assert await JobsLoop(worker_pool, HANDLERS, owner="loop:1").run_due() == 1
+    model = FakeClient()
+    every_handler = handlers(fake_embedder(worker_pool, model))
+    assert await JobsLoop(worker_pool, every_handler, owner="loop:1").run_due() == 1
+    assert model.embed_calls == []  # no fact is without its vector
 
     statuses = await db.fetch("SELECT status FROM llm_calls ORDER BY started_at")
     assert [r["status"] for r in statuses] == ["abandoned", "reserved"]

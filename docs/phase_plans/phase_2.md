@@ -759,6 +759,13 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - **The prompts** of the fold and the summary also say: never include passwords, PINs, OTPs, or card, bank or ID numbers.
   - **Left for step 11:** the embeddings of new and changed facts. Until then a reply is offered every stored fact, most important first, cut to its part of the budget.
   - A real close on Gemini took 6.9 seconds for both calls on a Gujlish conversation: the name stayed in Gujarati script, "kal" became the right date, the old city was replaced, the OTP and the card number were not stored, a film the bot suggested was not stored as watched, and an instruction inside a message was ignored.
+- **Step 11 (9 December).** Embeddings and retrieval as built:
+  - **The similarity floor is 0.60.** Measured with `gemini-embedding-001` at 768 dimensions on 30 facts and 30 messages (Gujarati and Hindi in both scripts, English, and small talk). A direct question put the fact it needs first in 17 of 20 cases, with a similarity of 0.65 to 0.74. Of the facts a message does not need, 84% are below 0.60; against small talk ("kem cho", "good morning") 96% are. A fact that helps only indirectly (a peanut allergy for "what should I cook") scores 0.53 to 0.60 and is usually not found: with few facts this does not matter, because then all facts are in the prompt.
+  - **Search by words** (when the embedding call fails or takes more than 4 seconds): words of three or more characters, without about 30 common English words, at most 12. Facts with the most matching words come first, then the most important. A name in Gujarati or Devanagari script is matched too.
+  - **A message of fewer than three letters** ("ok", an emoji) is not searched.
+  - **Facts are embedded in one request** right after the close, with a limit of 20 seconds. Housekeeping embeds up to 100 facts a run that have no vector of the current model. A vector is only saved if the fact still has the text that was embedded.
+  - **Utility calls (3.9)** use temperature 0 and the model's own thinking setting, not 0.2 and "low". On real summaries, "low" was quicker (1 to 6 seconds against 3 to 18) but wrote a Gujarati name with Hindi vowel signs in two of four; without it none of seven did. A close is not in a hurry.
+  - The summary prompt now asks for the date in place of "tomorrow" with an example; before that, real summaries wrote "the following day".
 
 ## 10. Day-by-day schedule
 

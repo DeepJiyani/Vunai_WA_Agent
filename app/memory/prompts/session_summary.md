@@ -7,7 +7,7 @@ Rules:
 - Third person: "the user" and "the assistant".
 - Say what the conversation was about, what the user asked for, what was decided or promised, and what is still open.
 - Keep names, places, times and numbers exactly. Write a name in the script the user wrote it in.
-- Write every date out in full ("14 December 2026"). Never write "today", "tomorrow", "the next day" or "next week".
+- Give every day as a full date. When the conversation says "today", "tomorrow", "kal" or "next Friday", work out the date from the date of the conversation and write that date: "her exam is on 15 December 2026", never "her exam is the next day".
 - Never include passwords, PINs, OTPs, or card, bank or ID numbers.
 - Leave out greetings and small talk.
 - Add nothing that is not in the notes or the conversation.

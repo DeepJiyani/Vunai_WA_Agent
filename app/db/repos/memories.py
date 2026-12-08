@@ -119,6 +119,33 @@ async def list_for_user(
     return [from_row(row) for row in rows]
 
 
+async def with_words(
+    conn: Connection, user_id: int, words: Sequence[str], *, limit: int
+) -> list[Memory]:
+    """The user's facts of kind ``fact`` that contain any of ``words``: those with
+    the most of them first, then the most important."""
+    if not words:
+        return []
+    rows = await conn.fetch(
+        f"""
+        SELECT {", ".join("m." + column for column in COLUMNS.split(", "))}
+        FROM memories m
+        CROSS JOIN LATERAL (
+            SELECT count(*) AS found
+            FROM unnest($2::text[]) AS word
+            WHERE to_tsvector('simple', m.text) @@ plainto_tsquery('simple', word)
+        ) hits
+        WHERE m.user_id = $1 AND m.kind = 'fact' AND hits.found > 0
+        ORDER BY hits.found DESC, m.importance DESC, m.updated_at DESC, m.id DESC
+        LIMIT $3
+        """,
+        user_id,
+        list(words),
+        limit,
+    )
+    return [from_row(row) for row in rows]
+
+
 async def count(conn: Connection, user_id: int) -> int:
     found = await conn.fetchval("SELECT count(*) FROM memories WHERE user_id = $1", user_id)
     return found or 0

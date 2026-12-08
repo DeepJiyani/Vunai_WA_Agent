@@ -98,6 +98,7 @@ async def close_due_session(deps: "TurnDeps", claim: Claim) -> float:
             session,
             utility=client,
             model=deps.utility_model,
+            embedder=deps.embedder,
             timezone=user.timezone,
         )
     except DailyQuotaExhausted as exc:
@@ -133,12 +134,13 @@ async def close_due_session(deps: "TurnDeps", claim: Claim) -> float:
         )
         return 0
     logger.info(
-        "User %s: session %s closed: %s fact(s) added, %s replaced, %s not stored",
+        "User %s: session %s closed: %s fact(s) added, %s replaced, %s not stored, %s embedded",
         claim.user_id,
         session.id,
         result.added,
         result.replaced,
         result.not_stored,
+        result.embedded,
     )
     return 0
 

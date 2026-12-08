@@ -89,6 +89,8 @@ async def _ask(
     result = await client.generate_chat(
         instructions,
         [ChatMessage(role="user", content=material)],
+        # No thinking level is set: with "low", real summaries were quicker, but two of
+        # four wrote a Gujarati name with Hindi vowel signs; none of seven did without.
         ChatOptions(model=model, max_tokens=max_tokens, temperature=0.0, json_schema=schema),
     )
     if result.problem:

@@ -32,7 +32,8 @@ from app.integrations.fake_client import FAKE_MODEL, FakeClient
 from app.integrations.http import new_http_client
 from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.whatsapp_client import WhatsAppClient
-from app.scheduler.handlers import HANDLERS, schedule_housekeeping
+from app.memory.embedder import Embedder
+from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
 from app.worker.chat_worker import ChatWorker, WorkerConfig
 from app.worker.supervisor import supervise
@@ -56,15 +57,24 @@ def model_client(settings: Settings) -> BaseAIClient:
 
 def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) -> TurnDeps:
     """What every turn uses. The fake model is counted under its own name, never the real one's."""
-    model = FAKE_MODEL if settings.LLM_PROVIDER == "fake" else settings.AGENT_MODEL
+    fake = settings.LLM_PROVIDER == "fake"
+    model = FAKE_MODEL if fake else settings.AGENT_MODEL
+    client = model_client(settings)
+    limiter = LlmLimiter(pool, settings.LLM_LIMITS)
     return TurnDeps(
         pool=pool,
         whatsapp=whatsapp,
-        model=model_client(settings),
-        limiter=LlmLimiter(pool, settings.LLM_LIMITS),
+        model=client,
+        limiter=limiter,
         bundle=load_prompt("gemini", model=model),
         context_token_budget=settings.CONTEXT_TOKEN_BUDGET,
-        utility_model=FAKE_MODEL if settings.LLM_PROVIDER == "fake" else settings.UTILITY_MODEL,
+        utility_model=FAKE_MODEL if fake else settings.UTILITY_MODEL,
+        embedder=Embedder(
+            client=client,
+            limiter=limiter,
+            model=FAKE_MODEL if fake else settings.EMBEDDING_MODEL,
+            dimensions=settings.EMBEDDING_DIMENSIONS,
+        ),
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
@@ -127,7 +137,7 @@ async def _serve(
             wake,
             on_resume=listener.restart,
         )
-        jobs_loop = JobsLoop(pool, HANDLERS, owner=f"{host}:{os.getpid()}")
+        jobs_loop = JobsLoop(pool, handlers(deps.embedder), owner=f"{host}:{os.getpid()}")
         async with pool.acquire() as conn:
             await schedule_housekeeping(conn)
 

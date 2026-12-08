@@ -16,7 +16,7 @@ from app.memory.close import close_session
 from app.worker.session_work import CLOSE_RETRY_WAITS
 from app.worker.turn import run_turn
 from tests.db.helpers import active_user, take_lock, value
-from tests.support.chat import incoming, turn_deps
+from tests.support.chat import EMBEDDING_DIMENSIONS, fake_embedder, incoming, turn_deps
 from tests.support.fakes import ClosingModel, FakeSender
 
 PHONE = "919800000001"
@@ -81,6 +81,20 @@ async def wait_left(db: asyncpg.Connection, session: sessions.Session) -> timede
     return session.close_after - await value(db, "SELECT now()")
 
 
+def vector_of(text: str) -> list[float]:
+    return fake_embedding(text, EMBEDDING_DIMENSIONS)
+
+
+async def likeness(db: asyncpg.Connection, memory_id: int, text: str) -> float:
+    """Cosine similarity of the fact's stored vector and the vector of ``text``."""
+    return await value(
+        db,
+        "SELECT 1 - (embedding <=> $2::vector) FROM memory_embeddings WHERE memory_id = $1",
+        memory_id,
+        memory_embeddings.vector_text(vector_of(text)),
+    )
+
+
 async def facts_of(db: asyncpg.Connection, user_id: int) -> list[tuple[Any, ...]]:
     stored = await memories.list_for_user(db, user_id)
     return [(m.kind, m.text, m.importance, m.source_session_id) for m in stored]
@@ -105,9 +119,16 @@ async def test_a_close_saves_the_summary_and_the_facts_and_closes_the_session(
         ("fact", "Has an exam on 18 December 2026", 3, session.id),
     ]
     assert len(model.summaries) == 1 and len(model.extractions) == 1 and model.chats == []
+    # Both new facts got their vector, in one request.
+    assert [len(call.texts) for call in model.embed_calls] == [2]
+    assert await value(db, "SELECT count(*) FROM memory_embeddings") == 2
     assert SENDER.sent[-1].body == "Saras, મીરા!"  # a close sends nothing
-    calls = await db.fetch("SELECT purpose, status, user_id FROM llm_calls WHERE purpose <> 'chat'")
-    assert [tuple(call) for call in calls] == [("memory", "ok", user.id)] * 2
+    calls = await db.fetch(
+        "SELECT purpose, status, user_id FROM llm_calls WHERE purpose <> 'chat' ORDER BY id"
+    )
+    assert [tuple(call) for call in calls] == [("memory", "ok", user.id)] * 2 + [
+        ("embed", "ok", user.id)
+    ]
     assert await claim(db) is None  # nothing is left to do for this user
 
 
@@ -126,7 +147,7 @@ async def test_the_summary_sees_both_sides_and_the_extractor_only_the_user(
     assert "Saras" not in facts_request and "Assistant" not in facts_request  # no bot reply
 
 
-async def test_a_replaced_fact_changes_in_place_and_loses_its_old_embedding(
+async def test_a_replaced_fact_changes_in_place_and_gets_the_embedding_of_its_new_text(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
     user, session = await due_session(
@@ -140,7 +161,7 @@ async def test_a_replaced_fact_changes_in_place_and_loses_its_old_embedding(
     )
     for fact in (name, city):
         await memory_embeddings.save(
-            db, memory_id=fact.id, model="embedding-test", embedding=fake_embedding(fact.text)
+            db, memory_id=fact.id, model=FAKE_MODEL, embedding=vector_of(fact.text)
         )
     moved = {
         "action": "replace",
@@ -159,8 +180,13 @@ async def test_a_replaced_fact_changes_in_place_and_loses_its_old_embedding(
         ("profile", "Lives in Surat", 4, session.id),
     ]
     assert await value(db, "SELECT id FROM memories WHERE text = 'Lives in Surat'") == city.id
-    embedded = await db.fetch("SELECT memory_id FROM memory_embeddings")
-    assert [row["memory_id"] for row in embedded] == [name.id]
+    # Only the changed fact is embedded again, and its vector is that of the new text.
+    assert [(call.texts, call.task) for call in model.embed_calls] == [
+        (["Lives in Surat"], "document")
+    ]
+    assert await likeness(db, city.id, "Lives in Surat") > 0.999
+    assert await likeness(db, city.id, "Lives in Rajkot") < 0.9
+    assert await likeness(db, name.id, "Name is મીરા") > 0.999
 
 
 async def test_a_second_close_of_the_same_session_does_nothing(
@@ -174,16 +200,16 @@ async def test_a_second_close_of_the_same_session_does_nothing(
             worker_pool,
             held,
             session,
-            utility=ClosingModel(summary, [NAME]),
+            utility=(model := ClosingModel(summary, [NAME])),
             model=FAKE_MODEL,
+            embedder=fake_embedder(worker_pool, model),
             timezone=user.timezone,
         )
 
     first, second = await close("First."), await close("Second.")
 
-    assert (first.closed, first.summarised, first.added) == (True, True, 1)
-    assert len(first.changed_memory_ids) == 1
-    assert (second.closed, second.added) == (False, 0)
+    assert (first.closed, first.summarised, first.added, first.embedded) == (True, True, 1, 1)
+    assert (second.closed, second.added, second.embedded) == (False, 0, 0)
     assert (await reloaded(db, session.id)).summary == "First."
     assert await memories.count(db, user.id) == 1
 

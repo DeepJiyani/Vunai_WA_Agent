@@ -32,6 +32,7 @@ from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_da
 from app.integrations.throttle import DailyQuotaExhausted
 from app.integrations.whatsapp_client import SendOutcome
 from app.memory import retrieval
+from app.memory.embedder import Embedder
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox
@@ -83,6 +84,7 @@ class TurnDeps:
     bundle: PromptBundle
     context_token_budget: int  # the whole input of one chat call
     utility_model: str  # writes the summaries and picks the facts
+    embedder: Embedder  # vectors of the facts, and of a message that searches them
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
@@ -214,10 +216,10 @@ async def _model_reply(
     async with deps.pool.acquire() as conn:
         rows = await messages.open_history(conn, user.id, up_to_id=latest.id)
         previous = await sessions.latest_summarised(conn, user.id)
-        recalled = await retrieval.recall(conn, user.id)
         quoted = None
         if latest.reply_to_wa_id:
             quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
+    recalled = await retrieval.recall(deps.pool, deps.embedder, user.id, typed)
     now = deps.now()
     remembered = context.MemoryView(
         profile=recalled.profile,

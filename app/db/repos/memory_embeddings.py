@@ -24,20 +24,36 @@ def vector_text(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(value)) for value in values) + "]"
 
 
-async def save(conn: Connection, *, memory_id: int, model: str, embedding: Sequence[float]) -> None:
-    """Store the fact's vector for this model, replacing an earlier one."""
-    await conn.execute(
+async def save(
+    conn: Connection,
+    *,
+    memory_id: int,
+    model: str,
+    embedding: Sequence[float],
+    text: str | None = None,
+) -> bool:
+    """Store the fact's vector for this model, replacing an earlier one.
+
+    With ``text``, the text that was embedded, the vector is only stored if the fact
+    still says exactly that: False if it changed or is gone meanwhile.
+    """
+    saved = await conn.fetchval(
         """
         INSERT INTO memory_embeddings (memory_id, model, dimensions, embedding)
-        VALUES ($1, $2, $3, $4::vector)
+        SELECT m.id, $2, $3, $4::vector
+        FROM memories m
+        WHERE m.id = $1 AND ($5::text IS NULL OR m.text = $5)
         ON CONFLICT (memory_id, model) DO UPDATE
         SET dimensions = EXCLUDED.dimensions, embedding = EXCLUDED.embedding, created_at = now()
+        RETURNING memory_id
         """,
         memory_id,
         model,
         len(embedding),
         vector_text(embedding),
+        text,
     )
+    return saved is not None
 
 
 async def missing(

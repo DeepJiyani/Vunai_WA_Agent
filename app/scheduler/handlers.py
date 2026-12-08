@@ -1,11 +1,16 @@
-"""Job handlers. Phase 1 has one: daily housekeeping."""
+"""Job handlers. There is one so far: daily housekeeping."""
+
+import functools
 
 import asyncpg
 
+from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos import jobs, llm_calls
 from app.db.repos.jobs import Job
+from app.integrations.throttle import DailyQuotaExhausted
+from app.memory.embedder import Embedder, embed_missing
 from app.scheduler.jobs_loop import Finish, Handler
 
 logger = get_logger("scheduler.handlers")
@@ -21,8 +26,9 @@ async def schedule_housekeeping(conn: Connection, *, in_seconds: float = 0) -> N
     await jobs.schedule(conn, kind=HOUSEKEEPING, in_seconds=in_seconds, dedupe_key=HOUSEKEEPING)
 
 
-async def housekeeping(pool: asyncpg.Pool, job: Job) -> Finish:
-    """Tidy the model-call records, then schedule tomorrow's run."""
+async def housekeeping(pool: asyncpg.Pool, job: Job, *, embedder: Embedder) -> Finish:
+    """Tidy the model-call records, embed the facts that have no vector of the
+    current model, then schedule tomorrow's run."""
     async with pool.acquire() as conn:
         abandoned = await llm_calls.mark_abandoned(conn, older_than_minutes=ABANDONED_AFTER_MINUTES)
         deleted = await llm_calls.delete_older_than(conn, days=KEEP_LLM_CALLS_DAYS)
@@ -31,6 +37,13 @@ async def housekeeping(pool: asyncpg.Pool, job: Job) -> Finish:
         abandoned,
         deleted,
     )
+    try:
+        embedded = await embed_missing(pool, embedder)
+    except (AppException, DailyQuotaExhausted) as exc:  # tomorrow's run tries again
+        logger.warning("Housekeeping: facts could not be embedded (%s)", type(exc).__name__)
+    else:
+        if embedded:
+            logger.info("Housekeeping: %s facts embedded", embedded)
 
     async def schedule_next(conn: Connection) -> None:
         await schedule_housekeeping(conn, in_seconds=DAY_SECONDS)
@@ -38,4 +51,6 @@ async def housekeeping(pool: asyncpg.Pool, job: Job) -> Finish:
     return schedule_next
 
 
-HANDLERS: dict[str, Handler] = {HOUSEKEEPING: housekeeping}
+def handlers(embedder: Embedder) -> dict[str, Handler]:
+    """The handler of every job kind, with what it needs."""
+    return {HOUSEKEEPING: functools.partial(housekeeping, embedder=embedder)}

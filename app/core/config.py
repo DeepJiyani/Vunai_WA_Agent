@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     UTILITY_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Summaries and fact extraction"
     )
+    EMBEDDING_MODEL: str = Field(
+        default="gemini-embedding-001", description="Vectors of the stored facts"
+    )
+    EMBEDDING_DIMENSIONS: int = Field(
+        default=768, gt=0, le=2000, description="Size of those vectors"
+    )
     FIREWALL_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Reads outside content (Phase 5)"
     )

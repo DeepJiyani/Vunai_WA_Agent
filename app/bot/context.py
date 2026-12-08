@@ -178,12 +178,21 @@ def memory_block(memory: MemoryView, bundle: PromptBundle, now: datetime) -> str
     )
 
 
+def _fact_line(fact: str) -> str:
+    return f"- {fact.strip()}"
+
+
+def facts_fit(facts: Sequence[str], limit: int) -> bool:
+    """Whether all of ``facts`` go into a part of the memory block of ``limit`` tokens."""
+    return sum(estimate_tokens(_fact_line(fact)) for fact in facts) <= limit
+
+
 def _listed(facts: Sequence[str], limit: int) -> str:
     """One fact a line, in the given order, leaving out the ones that no longer fit."""
     lines: list[str] = []
     used = 0
     for fact in facts:
-        line = f"- {fact.strip()}"
+        line = _fact_line(fact)
         cost = estimate_tokens(line)
         if used + cost <= limit:
             lines.append(line)

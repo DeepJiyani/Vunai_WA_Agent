@@ -13,11 +13,13 @@ from app.core.config import Settings
 from app.integrations.base import BaseAIClient
 from app.integrations.fake_client import FAKE_MODEL
 from app.integrations.llm_limiter import LlmLimiter
+from app.memory.embedder import Embedder
 from app.messaging.inbound import SaveOutcome, save_message
 from app.messaging.parse import InboundMessage
 from app.worker.turn import TurnDeps, WhatsApp
 
 _ids = itertools.count(1)
+EMBEDDING_DIMENSIONS = 512  # of the fake embeddings: two different words rarely collide
 
 
 async def incoming(
@@ -59,15 +61,23 @@ async def incoming(
     return wa_id
 
 
+def fake_embedder(pool: asyncpg.Pool, model: BaseAIClient) -> Embedder:
+    """An embedder on the fake model: no limits, vectors from the words of a text."""
+    limiter = LlmLimiter(pool, Settings(_env_file=None).LLM_LIMITS)  # type: ignore[call-arg]
+    return Embedder(model, limiter, FAKE_MODEL, EMBEDDING_DIMENSIONS)
+
+
 def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> TurnDeps:
+    embedder = fake_embedder(pool, model)
     return TurnDeps(
         pool=pool,
         whatsapp=whatsapp,
         model=model,
-        limiter=LlmLimiter(pool, Settings(_env_file=None).LLM_LIMITS),  # type: ignore[call-arg]
+        limiter=embedder.limiter,
         bundle=load_prompt("gemini", model=FAKE_MODEL),
         context_token_budget=6000,
         utility_model=FAKE_MODEL,
+        embedder=embedder,
         session_gap=timedelta(minutes=45),
         late_reply_minutes=15,
         doubt_grace_seconds=120,
