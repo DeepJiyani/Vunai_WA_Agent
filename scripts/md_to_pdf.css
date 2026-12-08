@@ -1,0 +1,122 @@
+/* Print style for plan documents (used by md_to_pdf.ps1). */
+@page {
+  size: A4;
+  margin: 16mm 14mm 18mm 14mm;
+}
+
+body {
+  font-family: "Segoe UI", "Nirmala UI", Arial, sans-serif;
+  font-size: 12pt;
+  line-height: 1.45;
+  color: #1c2430;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: 22pt;
+  color: #0b4f6c;
+  border-bottom: 3px solid #0b4f6c;
+  padding-bottom: 6px;
+  margin: 0 0 12px 0;
+}
+
+h2 {
+  font-size: 16pt;
+  color: #0b4f6c;
+  border-bottom: 1px solid #b9cdd8;
+  padding-bottom: 3px;
+  margin: 22px 0 8px 0;
+  break-after: avoid;
+}
+
+h3 {
+  font-size: 13.5pt;
+  color: #a2470d;
+  margin: 16px 0 6px 0;
+  break-after: avoid;
+}
+
+p, li {
+  orphans: 3;
+  widows: 3;
+}
+
+ul, ol {
+  padding-left: 22px;
+  margin: 6px 0;
+}
+
+li {
+  margin: 2px 0;
+}
+
+strong {
+  color: #12303f;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0 12px 0;
+  font-size: 12pt;
+}
+
+th {
+  background: #0b4f6c;
+  color: #ffffff;
+  text-align: left;
+  padding: 5px 7px;
+  border: 1px solid #0b4f6c;
+}
+
+td {
+  padding: 5px 7px;
+  border: 1px solid #b9cdd8;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+tr {
+  break-inside: avoid;
+}
+
+tbody tr:nth-child(even) td {
+  background: #f1f6f9;
+}
+
+code {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11pt;
+  background: #eef2f5;
+  padding: 0 3px;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  background: #f4f6f8;
+  border: 1px solid #cfd9e0;
+  border-left: 4px solid #a2470d;
+  padding: 8px 10px;
+  break-inside: avoid;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+pre code {
+  background: none;
+  padding: 0;
+  font-size: 10.5pt;
+}
+
+em {
+  color: #44546a;
+}
+
+/* Task-list checkboxes from GitHub-flavoured Markdown */
+ul.task-list {
+  list-style: none;
+  padding-left: 4px;
+}
