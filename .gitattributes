@@ -1,0 +1,6 @@
+# Store and check out text with LF endings on every machine, so Windows and the
+# Linux containers see the same bytes (migration checksums depend on this).
+* text=auto eol=lf
+
+*.pdf binary
+*.png binary

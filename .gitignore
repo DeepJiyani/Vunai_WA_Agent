@@ -14,13 +14,20 @@ __pycache__/
 *$py.class
 
 # Testing & Linting caches
-tests/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 .pyright_cache/
 .coverage
 htmlcov/
+
+# Prompt eval outputs (regenerated on every run)
+evals/results/
+
+# Local runtime data, logs and database backups
+data/
+backups/
+*.dump
 
 # Build artifacts
 dist/
