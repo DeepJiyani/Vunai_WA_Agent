@@ -14,7 +14,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from app.bot.language import script_shares
 from app.core.logging import get_logger
 from app.db.repos.memories import KINDS, Memory, MemoryKind
 from app.integrations.base import BaseAIClient
@@ -60,9 +59,11 @@ FACTS_SCHEMA: dict[str, Any] = {
     "required": ["facts"],
 }
 
-# A fact is a note in English about the user. One that is mostly in another script,
-# or that speaks as the user ("I", "hu", "maru"), is the user's message copied.
-MIN_LATIN_SHARE = 0.3
+# A fact is a note in English about the user ("Likes पनीर बटर मसाला"): it starts in
+# English, and only names and things may be in another script. One that starts in
+# another script, or that speaks as the user ("I", "hu", "maru"), is the user's
+# message copied.
+_STARTS_IN_LATIN = re.compile(r"[^\W\d_]", re.UNICODE)
 _FIRST_PERSON = frozenset(
     {
         "i", "i'm", "im", "my", "me", "mine", "myself",
@@ -94,8 +95,9 @@ class Said:
 
 def is_english_note(text: str) -> bool:
     """Whether a fact is written as a note in English about the user, with names
-    in their own script, rather than as the user's own words."""
-    if script_shares(text).get("latin", 0.0) < MIN_LATIN_SHARE:
+    or things in their own script, rather than as the user's own words."""
+    first_letter = _STARTS_IN_LATIN.search(text)
+    if first_letter is None or not first_letter.group().isascii():
         return False
     return not set(_LATIN_WORD.findall(text.casefold())) & _FIRST_PERSON
 
