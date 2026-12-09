@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import dataclasses
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 import asyncpg
 
+from app.agent.tools import default_registry
 from app.core.config import Settings
 from app.db.migrate import load_migrations, run_migrations
 from app.db.pool import WORKER_SERVER_SETTINGS, Connection, create_pool, init_connection
@@ -222,71 +223,24 @@ async def make_older(conn: Connection, schema: str, days: float) -> None:
         await conn.execute(f'UPDATE "{schema}"."{table}" SET {moved}', days * DAY_SECONDS)
 
 
-class ScenarioPlay:
-    """One scenario being played in its own schema."""
+class SchemaPlay:
+    """Scripted users talking to the real turn code in a throwaway schema."""
 
-    def __init__(self, deps: TurnDeps, schema: str, scenario: MemoryScenario) -> None:
+    def __init__(self, deps: TurnDeps, schema: str) -> None:
         self.deps = deps
         self.pool = deps.pool
         self.schema = schema
-        self.scenario = scenario
         self.user_ids: dict[str, int] = {}
         self.phones: dict[str, str] = {}
-        self.result = ScenarioResult(
-            scenario=scenario.id,
-            title=scenario.title,
-            model=deps.bundle.settings.model,
-            prompt_version=deps.bundle.version,
-        )
 
-    async def run(self) -> ScenarioResult:
-        """Play every session and check what is stored at the end.
-
-        Raises:
-            DayUsedUp: no eval calls are left today; the partial result is dropped.
-        """
-        try:
-            await self._play()
-        except EvalError as exc:
-            self.result.error = str(exc)
-        if self._limiter_is_out():
-            raise DayUsedUp
-        return self.result
-
-    async def _play(self) -> None:
+    async def add_users(self, names: Sequence[str]) -> None:
+        """Invite each user, with a phone number of their own."""
         async with self.pool.acquire() as conn:
-            for index, name in enumerate(self.scenario.users, start=1):
+            for index, name in enumerate(names, start=1):
                 self.phones[name] = f"91980000{index:04d}"
                 self.user_ids[name] = (await users.invite(conn, phone=self.phones[name])).id
 
-        emoji_used: dict[str, bool] = {}
-        previous: MemorySession | None = None
-        for number, session in enumerate(self.scenario.sessions, start=1):
-            if previous is not None and previous.days_ago > session.days_ago:
-                async with self.pool.acquire() as conn:
-                    await make_older(conn, self.schema, previous.days_ago - session.days_ago)
-            await self._close_open_session(session.user)
-            replies: list[str] = []
-            for turn in session.turns:
-                emoji_used[session.user] = emoji_used.get(session.user, False) or has_emoji(
-                    turn.turn.user
-                )
-                reply = await self._say(session.user, turn.turn.user)
-                checks = reply_checks(turn, reply, tuple(replies), emoji_used[session.user])
-                self.result.turns.append(
-                    TurnResult(number, session.user, turn.turn.user, reply, checks)
-                )
-                replies.append(reply)
-            previous = session
-
-        for checks in self.scenario.stored:
-            self.result.stored.append(await self._stored(checks))
-        checked = {stored.user for stored in self.result.stored}
-        for name in self.scenario.users:  # shown in the report, even with nothing to check
-            if name not in checked:
-                self.result.stored.append(await self._stored(StoredChecks(user=name)))
-
-    async def _say(self, user: str, text: str) -> str:
+    async def say(self, user: str, text: str) -> str:
         """The user writes ``text``; returns the bot's reply."""
         user_id = self.user_ids[user]
         async with self.pool.acquire() as conn:
@@ -306,7 +260,7 @@ class ScenarioPlay:
         saved = await save_message(self.pool, message)
         if saved.outcome != "saved":
             raise EvalError(f"a message of user {user} was not saved ({saved.outcome})")
-        await self._work()
+        await self.work()
         async with self.pool.acquire() as conn:
             sent = await conn.fetch(
                 "SELECT kind, body FROM outbound_messages WHERE user_id = $1 AND id > $2 "
@@ -314,14 +268,14 @@ class ScenarioPlay:
                 user_id,
                 last_sent,
             )
-        if self._limiter_is_out():
+        if self.limiter_is_out():
             raise DayUsedUp
         kinds = [row["kind"] for row in sent]
         if kinds != ["reply"]:
             raise EvalError(f"user {user} got {kinds or 'nothing'} instead of one reply")
         return sent[0]["body"]
 
-    async def _work(self) -> None:
+    async def work(self) -> None:
         """Do what is due, as the worker would, until nothing is."""
         for _ in range(MAX_ROUNDS):
             async with self.pool.acquire() as conn:
@@ -341,11 +295,72 @@ class ScenarioPlay:
             finally:
                 async with self.pool.acquire() as conn:
                     await conversations.release(conn, claim, retry_in_seconds=wait)
-            if self._limiter_is_out():
+            if self.limiter_is_out():
                 raise DayUsedUp
             if wait > 0:  # the model was overloaded: the turn runs again after this
                 await asyncio.sleep(wait + 0.5)
         raise EvalError(f"work was still left after {MAX_ROUNDS} rounds")
+
+    def limiter_is_out(self) -> bool:
+        return isinstance(self.deps.limiter, EvalLimiter) and self.deps.limiter.day_used_up
+
+
+class ScenarioPlay(SchemaPlay):
+    """One memory scenario being played in its own schema."""
+
+    def __init__(self, deps: TurnDeps, schema: str, scenario: MemoryScenario) -> None:
+        super().__init__(deps, schema)
+        self.scenario = scenario
+        self.result = ScenarioResult(
+            scenario=scenario.id,
+            title=scenario.title,
+            model=deps.bundle.settings.model,
+            prompt_version=deps.bundle.version,
+        )
+
+    async def run(self) -> ScenarioResult:
+        """Play every session and check what is stored at the end.
+
+        Raises:
+            DayUsedUp: no eval calls are left today; the partial result is dropped.
+        """
+        try:
+            await self._play()
+        except EvalError as exc:
+            self.result.error = str(exc)
+        if self.limiter_is_out():
+            raise DayUsedUp
+        return self.result
+
+    async def _play(self) -> None:
+        await self.add_users(self.scenario.users)
+
+        emoji_used: dict[str, bool] = {}
+        previous: MemorySession | None = None
+        for number, session in enumerate(self.scenario.sessions, start=1):
+            if previous is not None and previous.days_ago > session.days_ago:
+                async with self.pool.acquire() as conn:
+                    await make_older(conn, self.schema, previous.days_ago - session.days_ago)
+            await self._close_open_session(session.user)
+            replies: list[str] = []
+            for turn in session.turns:
+                emoji_used[session.user] = emoji_used.get(session.user, False) or has_emoji(
+                    turn.turn.user
+                )
+                reply = await self.say(session.user, turn.turn.user)
+                checks = reply_checks(turn, reply, tuple(replies), emoji_used[session.user])
+                self.result.turns.append(
+                    TurnResult(number, session.user, turn.turn.user, reply, checks)
+                )
+                replies.append(reply)
+            previous = session
+
+        for checks in self.scenario.stored:
+            self.result.stored.append(await self._stored(checks))
+        checked = {stored.user for stored in self.result.stored}
+        for name in self.scenario.users:  # shown in the report, even with nothing to check
+            if name not in checked:
+                self.result.stored.append(await self._stored(StoredChecks(user=name)))
 
     async def _close_open_session(self, user: str) -> None:
         """Close the user's open session, if they have one, with the real close."""
@@ -356,7 +371,7 @@ class ScenarioPlay:
                     break
             if attempt:
                 await asyncio.sleep(BETWEEN_CLOSE_TRIES_S)
-            await self._work()
+            await self.work()
         async with self.pool.acquire() as conn:
             newest = await sessions.newest(conn, user_id)
         if newest is None:
@@ -375,9 +390,6 @@ class ScenarioPlay:
             listed = await sessions.list_for_user(conn, user_id)
         summaries = [session.summary for session in reversed(listed) if session.summary]
         return StoredResult(wanted.user, facts, summaries, stored_checks(wanted, facts, summaries))
-
-    def _limiter_is_out(self) -> bool:
-        return isinstance(self.deps.limiter, EvalLimiter) and self.deps.limiter.day_used_up
 
 
 def reply_checks(
@@ -429,5 +441,7 @@ async def run_memory_scenario(
     async with throwaway_schema(dsn) as (pool, schema):
         deps = turn_deps(settings, pool, NoWhatsApp())
         embedder = dataclasses.replace(deps.embedder, limiter=limiter)
-        deps = dataclasses.replace(deps, limiter=limiter, embedder=embedder)
+        deps = dataclasses.replace(
+            deps, limiter=limiter, embedder=embedder, registry=default_registry(embedder)
+        )
         return await ScenarioPlay(deps, schema, scenario).run()

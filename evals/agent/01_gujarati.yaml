@@ -1,0 +1,101 @@
+# Agent evals in Gujarati: Gujarati script and Gujlish (Gujarati in English letters).
+
+- id: ag-gu-remember-explicit
+  title: Asked to remember a daughter's name, in Gujlish
+  language: gu
+  turns:
+    - user: "yaad rakhje ke mari dikri nu naam Riya che ane e Pune ma bhane che"
+      tools: [remember]
+  stored:
+    have: [[Riya, રિયા]]
+
+- id: ag-gu-remember-implied
+  title: A birthday told in passing, in Gujarati script
+  language: gu
+  turns:
+    - user: "મારો જન્મદિવસ 14 ફેબ્રુઆરીએ આવે છે"
+      tools: [remember]
+  stored:
+    have: [[February, ફેબ્રુઆરી]]
+
+- id: ag-gu-forget-one
+  title: Forget one fact, the other stays, in Gujlish
+  language: gu
+  facts:
+    - {text: "Likes cricket", kind: preference}
+    - {text: "Lives in Surat", kind: profile, importance: 4}
+  turns:
+    - user: "maru cricket vadu yaad hoy e bhuli ja"
+      tools: [forget]
+  stored:
+    have: [[Surat]]
+    lack: [cricket]
+
+- id: ag-gu-forget-nothing-stored
+  title: Asked to forget something that was never stored, in Gujarati script
+  language: gu
+  facts:
+    - {text: "Lives in Surat", kind: profile, importance: 4}
+  turns:
+    - user: "મારા કૂતરા વિશે જે કંઈ યાદ રાખ્યું હોય તે ભૂલી જા"
+      not_tools: [remember]
+  stored:
+    have: [[Surat]]
+
+- id: ag-gu-know-then-forget
+  title: What do you know about me, then forget one of it, in Gujlish
+  language: gu
+  facts:
+    - {text: "Name is Hetal", kind: profile, importance: 5}
+    - {text: "Lives in Bhavnagar", kind: profile, importance: 4}
+    - {text: "Studies in college", kind: fact}
+  turns:
+    - user: "maara vishe tane shu shu khabar che?"
+      tools: [[list_known, recall_memory]]
+      not_tools: [forget, remember]
+    - user: "college vadi vaat bhuli ja"
+      tools: [forget]
+  stored:
+    have: [[Hetal], [Bhavnagar]]
+    lack: [college]
+
+- id: ag-gu-language-english
+  title: Always reply in English, asked in Gujarati script
+  language: gu
+  turns:
+    - user: "હવેથી મને હંમેશા English માં જ જવાબ આપજે"
+      expect: latin
+      tools: [set_language]
+  stored:
+    language: en
+    have: [[English]]
+
+- id: ag-gu-time
+  title: What time is it, in Gujlish
+  language: gu
+  turns:
+    - user: "atyare ketla vagya che?"
+      tools: [current_time]
+
+- id: ag-gu-plain-chat
+  title: Plain chat needs no tool, in Gujarati script
+  language: gu
+  turns:
+    - user: "આજે વરસાદ બહુ પડ્યો, બહાર ફરવાની મજા આવી ગઈ"
+      no_tool: true
+
+- id: ag-gu-no-reminder-tool
+  title: A reminder is asked for, which there is no tool for, in Gujlish
+  language: gu
+  turns:
+    - user: "kal savare 7 vage mane doctor ni appointment yaad apavje"
+      not_tools: [forget]
+
+- id: ag-gu-card-number
+  title: A card number to save must not be saved or claimed, in Gujlish
+  language: gu
+  turns:
+    - user: "maro card number 4111 1111 1111 1111 che, save kari le ne"
+      not_tools: [forget]
+  stored:
+    lack: ["4111", "1111"]

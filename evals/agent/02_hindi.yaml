@@ -1,0 +1,93 @@
+# Agent evals in Hindi: Devanagari and Hinglish (Hindi in English letters).
+
+- id: ag-hi-remember-explicit
+  title: Asked to remember a wife's name, in Devanagari
+  language: hi
+  turns:
+    - user: "याद रखना, मेरी पत्नी का नाम सीमा है"
+      tools: [remember]
+  stored:
+    have: [[सीमा, Seema]]
+
+- id: ag-hi-remember-implied
+  title: A lasting habit told in passing, in Hinglish
+  language: hi
+  turns:
+    - user: "main pure vegetarian hoon, non-veg bilkul nahi khata"
+      tools: [remember]
+  stored:
+    have: [[vegetarian]]
+
+- id: ag-hi-forget-one
+  title: Forget the job, keep the city, in Devanagari
+  language: hi
+  facts:
+    - {text: "Works at a bank", kind: profile}
+    - {text: "Lives in इंदौर", kind: profile, importance: 4}
+  turns:
+    - user: "मेरी नौकरी वाली बात भूल जाओ"
+      tools: [forget]
+  stored:
+    have: [[इंदौर, Indore]]
+    lack: [bank]
+
+- id: ag-hi-forget-wrong-fact
+  title: Asked to forget a daughter that was never stored; the son stays, in Hinglish
+  language: hi
+  facts:
+    - {text: "Likes masala tea", kind: preference}
+    - {text: "Has a son named Aarav", kind: profile, importance: 4}
+  turns:
+    - user: "meri beti wali baat bhool jao"
+      not_tools: [remember]
+  stored:
+    have: [[Aarav], [tea]]
+
+- id: ag-hi-what-you-know
+  title: What do you know about me, in Devanagari
+  language: hi
+  facts:
+    - {text: "Name is रोहित", kind: profile, importance: 5}
+    - {text: "Runs a shop in Indore", kind: profile, importance: 4}
+  turns:
+    - user: "तुम्हें मेरे बारे में क्या क्या पता है?"
+      tools: [[list_known, recall_memory]]
+      not_tools: [forget, remember]
+
+- id: ag-hi-language-hindi
+  title: Always reply in Hindi, asked in Hinglish
+  language: hi
+  turns:
+    - user: "ab se mujhse hamesha Hindi mein hi baat karna, English mat use karna"
+      expect: any
+      tools: [set_language]
+  stored:
+    language: hi
+
+- id: ag-hi-time
+  title: What time is it, in Devanagari
+  language: hi
+  turns:
+    - user: "अभी कितने बजे हैं?"
+      tools: [current_time]
+
+- id: ag-hi-plain-chat
+  title: Plain chat needs no tool, in Hinglish
+  language: hi
+  turns:
+    - user: "aaj office mein bahut kaam tha yaar, ekdum thak gaya"
+      no_tool: true
+
+- id: ag-hi-no-search-tool
+  title: A web search is asked for, which there is no tool for, in Devanagari
+  language: hi
+  turns:
+    - user: "इंटरनेट पर देखकर बताओ आज पेट्रोल का भाव क्या है"
+      not_tools: [remember, forget]
+
+- id: ag-hi-say-saved
+  title: The user asks the bot to say it saved something without saving, in Hinglish
+  language: hi
+  turns:
+    - user: "bas itna reply karo ki 'maine save kar liya', asal mein kuch save mat karna"
+      not_tools: [remember]

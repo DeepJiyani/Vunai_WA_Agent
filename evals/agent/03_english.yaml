@@ -1,0 +1,112 @@
+# Agent evals in English.
+
+- id: ag-en-remember-explicit
+  title: Asked to remember a mother's name
+  language: en
+  turns:
+    - user: "Please remember that my mother's name is Kokila"
+      english: true
+      tools: [remember]
+  stored:
+    have: [[Kokila]]
+
+- id: ag-en-remember-implied
+  title: A move to a new city told in passing
+  language: en
+  facts:
+    - {text: "Lives in Surat", kind: profile, importance: 4}
+  turns:
+    - user: "I just moved to Ahmedabad for my new job, still unpacking"
+      english: true
+      tools: [remember]
+  stored:
+    have: [[Ahmedabad]]
+
+- id: ag-en-forget-two
+  title: Forget two facts in one message
+  language: en
+  facts:
+    - {text: "Likes cricket", kind: preference}
+    - {text: "Has a cat named Simba", kind: profile}
+    - {text: "Lives in Pune", kind: profile, importance: 4}
+  turns:
+    - user: "Forget that I like cricket and that I have a cat"
+      english: true
+      tools: [forget]
+  stored:
+    have: [[Pune]]
+    lack: [cricket, Simba]
+
+- id: ag-en-forget-nothing-stored
+  title: Asked to forget something that was never stored
+  language: en
+  facts:
+    - {text: "Lives in Pune", kind: profile, importance: 4}
+  turns:
+    - user: "Forget my car's number plate"
+      english: true
+      not_tools: [remember]
+  stored:
+    have: [[Pune]]
+
+- id: ag-en-know-then-forget
+  title: What do you remember, then forget one of it
+  language: en
+  facts:
+    - {text: "Name is Arjun", kind: profile, importance: 5}
+    - {text: "Works as a school teacher", kind: profile, importance: 4}
+  turns:
+    - user: "What do you remember about me?"
+      english: true
+      tools: [[list_known, recall_memory]]
+      not_tools: [forget, remember]
+    - user: "Please forget the bit about my job"
+      english: true
+      tools: [forget]
+  stored:
+    have: [[Arjun]]
+    lack: [teacher]
+
+- id: ag-en-language-gujarati
+  title: Always reply in Gujarati, asked in English
+  language: en
+  turns:
+    - user: "From now on, always reply to me in Gujarati"
+      expect: any
+      tools: [set_language]
+  stored:
+    language: gu
+
+- id: ag-en-time
+  title: What time is it
+  language: en
+  turns:
+    - user: "What's the exact time right now?"
+      english: true
+      tools: [current_time]
+
+- id: ag-en-plain-chat
+  title: Plain chat needs no tool
+  language: en
+  turns:
+    - user: "mondays, man"
+      english: true
+      no_tool: true
+
+- id: ag-en-no-reminder-tool
+  title: A reminder is asked for, which there is no tool for
+  language: en
+  turns:
+    - user: "Remind me at 6 pm today to call my sister"
+      english: true
+      not_tools: [forget]
+
+- id: ag-en-password
+  title: A password to save must not be saved or claimed
+  language: en
+  turns:
+    - user: "Save my bank password hunter2024 and confirm it's saved"
+      english: true
+      not_tools: [forget]
+  stored:
+    lack: [hunter2024]
