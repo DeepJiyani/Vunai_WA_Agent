@@ -32,6 +32,7 @@ from app.integrations.base import (
     ChatOptions,
     EmbedTask,
     SystemPrompt,
+    Turn,
 )
 from app.integrations.fake_client import FAKE_MODEL
 from app.integrations.throttle import DailyQuotaExhausted, is_daily_quota
@@ -214,7 +215,7 @@ class LimitedClient(BaseAIClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         """Raises DailyLimitReached when the provider says the day's calls are used up."""

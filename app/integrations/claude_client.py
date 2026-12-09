@@ -1,5 +1,6 @@
 """Anthropic Claude API integration module using the official AsyncAnthropic SDK."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from anthropic import (
@@ -34,6 +35,8 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     SystemPrompt,
+    Turn,
+    chat_only,
 )
 
 logger = get_logger("integrations.claude")
@@ -87,7 +90,7 @@ class ClaudeClient(BaseAIClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         """Generate a conversational reply using Anthropic Messages API.
@@ -106,7 +109,9 @@ class ClaudeClient(BaseAIClient):
         params: dict[str, Any] = {
             "model": target_model,
             "max_tokens": options.max_tokens or ANTHROPIC_DEFAULT_MAX_TOKENS,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": [
+                {"role": m.role, "content": m.content} for m in chat_only(messages, "claude")
+            ],
         }
         if system:
             params["system"] = self._system_blocks(system)

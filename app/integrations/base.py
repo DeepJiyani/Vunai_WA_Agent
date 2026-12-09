@@ -9,6 +9,55 @@ ChatRole = Literal["user", "assistant"]
 ReasoningEffort = Literal["low", "medium", "high"]
 # What an embedding is for: a stored text to be found later, or the text to search with.
 EmbedTask = Literal["document", "query"]
+# "none" makes the model answer in text even though tools are declared.
+ToolChoice = Literal["auto", "none"]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """A tool the model may ask for: its name, what it does, and a JSON schema of its
+    arguments."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The model asks for one tool. ``id`` is the provider's, or made up when it has none."""
+
+    id: str
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ModelTurn:
+    """The model's answer as the provider gave it, JSON-safe and opaque.
+
+    Within one run it goes back to the provider unchanged: Gemini signs its reasoning
+    there, and a changed turn is refused.
+    """
+
+    provider: str
+    data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """What one tool call returned, for the model."""
+
+    call_id: str
+    name: str
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResults:
+    """The results of every call of one model turn, in the order they were asked for."""
+
+    results: tuple[ToolResult, ...]
 
 
 @dataclass(frozen=True)
@@ -28,15 +77,20 @@ class AIGenerationResult:
     finish_reason: str | None = None
     # The model stopped before finishing its reply (token limit or another early stop).
     cut_off: bool = False
+    # The tools the model asks for; empty when it answered in text.
+    tool_calls: tuple[ToolCall, ...] = ()
+    # The answer as the provider gave it, set when it must go back within a run.
+    model_turn: ModelTurn | None = None
 
     @property
     def problem(self) -> "AnswerProblem | None":
-        """Why this answer can't be sent as a reply, or None if it can."""
+        """Why this answer can't be used, or None if it can. An answer that asks for
+        tools needs no text."""
         if self.refusal is not None:
             return "blocked"
         if self.cut_off:
             return "cut_off"
-        if not self.text.strip():
+        if not self.tool_calls and not self.text.strip():
             return "empty"
         return None
 
@@ -56,6 +110,23 @@ class ChatMessage:
 
     role: ChatRole
     content: str
+
+
+# One item of a conversation: a message, or within a run the model's own turn and the
+# results of the tools it asked for.
+Turn = ChatMessage | ModelTurn | ToolResults
+
+
+def chat_only(turns: Sequence[Turn], provider: str) -> list[ChatMessage]:
+    """The turns as plain messages, for a provider that has no tools here.
+
+    Raises:
+        ValueError: a turn of a tool run is among them.
+    """
+    messages = [turn for turn in turns if isinstance(turn, ChatMessage)]
+    if len(messages) != len(turns):
+        raise ValueError(f"{provider} has no tool calling here")
+    return messages
 
 
 @dataclass(frozen=True)
@@ -94,6 +165,9 @@ class ChatOptions:
     # A JSON schema: the reply must be JSON that matches it. The caller still parses
     # and checks the reply; this only makes the model answer in that shape.
     json_schema: dict[str, Any] | None = None
+    # Tools the model may ask for. The provider never runs them itself.
+    tools: tuple[ToolSpec, ...] | None = None
+    tool_choice: ToolChoice = "auto"
 
 
 class BaseAIClient(ABC):
@@ -124,7 +198,7 @@ class BaseAIClient(ABC):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         """Generate the next assistant reply for a multi-turn conversation.
@@ -132,7 +206,8 @@ class BaseAIClient(ABC):
         Args:
             system: System prompt (instructions), or None for no system prompt.
                 A ``SystemPrompt`` keeps its fixed part cacheable.
-            messages: Conversation so far, oldest first, ending with a user turn.
+            messages: Conversation so far, oldest first, ending with a user turn, or
+                within a tool run with the results of the model's last tool calls.
             options: Optional generation options.
 
         Raises:

@@ -28,7 +28,7 @@ from app.db.migrate import MigrationError, assert_schema_current
 from app.db.pool import WORKER_SERVER_SETTINGS, create_pool
 from app.db.repos.events import INBOX_CHANNEL
 from app.integrations.base import BaseAIClient
-from app.integrations.fake_client import FAKE_MODEL, FakeClient
+from app.integrations.fake_client import FAKE_MODEL, FakeClient, load_script
 from app.integrations.http import new_http_client
 from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.whatsapp_client import WhatsAppClient
@@ -49,7 +49,8 @@ COMMAND_TIMEOUT_S = 10.0
 def model_client(settings: Settings) -> BaseAIClient:
     """The chat model. Only its SDK is loaded, which keeps a restart quick."""
     if settings.LLM_PROVIDER == "fake":
-        return FakeClient()
+        script = load_script(settings.FAKE_LLM_SCRIPT) if settings.FAKE_LLM_SCRIPT else []
+        return FakeClient(script=script)
     from app.integrations.gemini_client import GeminiClient
 
     return GeminiClient(settings)

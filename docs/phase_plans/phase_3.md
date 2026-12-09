@@ -80,12 +80,18 @@ One fact from the smoke test shapes the design: Gemini's answer carries a **thou
 
 ```python
 class Tool(Protocol):
-    name: str; description: str; args: type[BaseModel]; risk: Risk   # READ | WRITE | IRREVERSIBLE
-    timeout_s: float; untrusted_output: bool; transactional: bool
-    recheck: Callable[..., Awaitable[str | None]] | None             # used from Phase 6
-    def redact(self, args) -> dict: ...                              # what the audit row may keep
-    async def run(self, ctx, args) -> ToolOutput: ...                # READ, or outside work
-    async def apply(self, conn, ctx, args) -> ToolOutput: ...        # a WRITE inside our database
+    name: str
+    description: str
+    args: type[BaseModel]
+    risk: Risk  # READ | WRITE | IRREVERSIBLE
+    timeout_s: float
+    untrusted_output: bool
+    transactional: bool
+    recheck: Callable[..., Awaitable[str | None]] | None  # used from Phase 6
+
+    def redact(self, args) -> dict: ...  # what the audit row may keep
+    async def run(self, ctx, args) -> ToolOutput: ...  # READ, or outside work
+    async def apply(self, conn, ctx, args) -> ToolOutput: ...  # a WRITE inside our database
     async def find_by_key(self, ctx, key) -> ToolOutput | None: ...  # an outside WRITE, Phase 4+
 ```
 

@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # Assistant models: one setting per role, because free limits are counted per model.
     # "fake" answers without a network or quota, for tests and local runs only.
     LLM_PROVIDER: Literal["gemini", "fake"] = "gemini"
+    FAKE_LLM_SCRIPT: str = Field(
+        default="", description="With the fake model: a JSON file of answers by step of a run"
+    )
     AGENT_MODEL: str = Field(default="gemini-3.5-flash-lite", description="Main agent loop")
     UTILITY_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Summaries and fact extraction"

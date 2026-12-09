@@ -1,6 +1,7 @@
 """Folds in the turn: a long conversation stays inside the budget (D8, D9)."""
 
 import json
+from collections.abc import Sequence
 from datetime import timedelta
 
 import asyncpg
@@ -9,7 +10,7 @@ from app.bot.context import FIXED_PROMPT_TOKENS, TURN_NOTES_TOKENS
 from app.bot.tokens import estimate_tokens
 from app.core.exceptions import GeminiIntegrationError
 from app.db.repos import conversations, sessions
-from app.integrations.base import ChatMessage, ChatOptions, SystemPrompt
+from app.integrations.base import ChatOptions, SystemPrompt, Turn
 from app.integrations.fake_client import FakeCall, FakeClient
 from app.memory import summarizer
 from app.worker.session_work import MAX_FOLD_FAILURES
@@ -43,7 +44,7 @@ class TalkingModel(FakeClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ):
         if options is not None and options.json_schema is not None:

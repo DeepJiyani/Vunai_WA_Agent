@@ -20,6 +20,7 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     SystemPrompt,
+    chat_only,
     system_text,
 )
 from app.integrations.claude_client import ClaudeClient
@@ -191,7 +192,7 @@ class _EchoClient(BaseAIClient):
         raise NotImplementedError
 
     async def generate_chat(self, system, messages, options=None) -> AIGenerationResult:
-        self.calls.append((system_text(system), list(messages)))
+        self.calls.append((system_text(system), chat_only(messages, "echo")))
         return AIGenerationResult(text=f"  reply {len(self.calls)}  ", provider="fake", model="m")
 
     async def check_connection(self) -> bool:  # pragma: no cover

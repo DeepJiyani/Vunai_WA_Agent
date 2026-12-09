@@ -7,11 +7,18 @@ prompt carried notes about the user, the answer lists them too, so the same run
 shows what was remembered. A call that asks for JSON gets the smallest answer its
 schema allows. Tests queue exact answers, or exceptions to raise, with ``queue``.
 
+Tool runs: ``fake_tool_turn`` is an answer that asks for tools. Its model turn carries
+a signature, and a turn that comes back changed is refused, as Gemini refuses one. A
+script (``FakeClient(script=...)``, or the file named by ``FAKE_LLM_SCRIPT`` for a real
+worker) answers by step: the first answer of a run, then the next one after each tool
+turn. It needs no state, so a worker started again after a crash answers the same way.
+
 Its embeddings need no model either: each word of a text adds to one position of
 the vector, so texts that share words are close and unrelated texts are not.
 """
 
 import asyncio
+import hashlib
 import json
 import math
 import re
@@ -19,6 +26,7 @@ import zlib
 from collections import deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from app.integrations.base import (
@@ -27,7 +35,11 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     EmbedTask,
+    ModelTurn,
     SystemPrompt,
+    ToolCall,
+    ToolResults,
+    Turn,
     system_text,
 )
 
@@ -44,11 +56,13 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 
 @dataclass(frozen=True)
 class FakeCall:
-    """What one generate_chat call was given."""
+    """What one generate_chat call was given. ``messages`` are the plain messages;
+    ``turns`` also hold the model turns and tool results of a run."""
 
     system: str | None
     messages: list[ChatMessage]
     options: ChatOptions
+    turns: list[Turn]
 
 
 @dataclass(frozen=True)
@@ -77,6 +91,59 @@ def fake_result(text: str, *, model: str = FAKE_MODEL, input_chars: int = 0) -> 
         },
         finish_reason="STOP",
     )
+
+
+def _signature(calls: list[dict[str, Any]], text: str) -> str:
+    content = json.dumps({"calls": calls, "text": text}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+
+
+def fake_tool_turn(
+    *calls: tuple[str, dict[str, Any]], text: str = "", model: str = FAKE_MODEL
+) -> AIGenerationResult:
+    """An answer that asks for tools, each given as (name, arguments)."""
+    asked = [
+        {"id": f"call-{n}", "name": name, "args": args} for n, (name, args) in enumerate(calls)
+    ]
+    return AIGenerationResult(
+        text=text,
+        provider="fake",
+        model=model,
+        usage={"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
+               "cached_tokens": 0, "total_tokens": 0},
+        finish_reason="STOP",
+        tool_calls=tuple(ToolCall(c["id"], c["name"], c["args"]) for c in asked),
+        model_turn=ModelTurn(
+            "fake", {"calls": asked, "text": text, "signature": _signature(asked, text)}
+        ),
+    )  # fmt: skip
+
+
+def check_turn(turn: ModelTurn) -> None:
+    """Refuse a model turn that is not exactly as the fake model gave it."""
+    data = turn.data
+    calls, text = data.get("calls"), data.get("text")
+    if (
+        turn.provider != "fake"
+        or not isinstance(calls, list)
+        or not isinstance(text, str)
+        or data.get("signature") != _signature(calls, text)
+    ):
+        raise AssertionError("a model turn came back changed")
+
+
+def load_script(path: str | Path) -> list[FakeAnswer]:
+    """A script file: a JSON list whose items are {"text": ...} or
+    {"calls": [{"name": ..., "args": {...}}], "text": ...}."""
+    answers: list[FakeAnswer] = []
+    for item in json.loads(Path(path).read_text(encoding="utf-8")):
+        calls = item.get("calls") or []
+        if calls:
+            asked = [(call["name"], call.get("args", {})) for call in calls]
+            answers.append(fake_tool_turn(*asked, text=item.get("text", "")))
+        else:
+            answers.append(item["text"])
+    return answers
 
 
 def fake_embedding(text: str, dimensions: int = FAKE_EMBEDDING_DIMENSIONS) -> list[float]:
@@ -126,8 +193,15 @@ def smallest_json(schema: dict[str, Any]) -> Any:
 class FakeClient(BaseAIClient):
     """Answers from a queue, then with a default text; records every call."""
 
-    def __init__(self, answers: Iterable[FakeAnswer] = (), *, delay: float = 0.0) -> None:
+    def __init__(
+        self,
+        answers: Iterable[FakeAnswer] = (),
+        *,
+        delay: float = 0.0,
+        script: Sequence[FakeAnswer] = (),
+    ) -> None:
         self._answers: deque[FakeAnswer] = deque(answers)
+        self.script = list(script)  # answers by step of a run, after the queue is empty
         self.delay = delay  # seconds each call takes, to test what happens meanwhile
         self.calls: list[FakeCall] = []
         self.embed_calls: list[FakeEmbedCall] = []
@@ -146,23 +220,29 @@ class FakeClient(BaseAIClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         options = options or ChatOptions()
-        self.calls.append(FakeCall(system_text(system), list(messages), options))
+        chat = [turn for turn in messages if isinstance(turn, ChatMessage)]
+        self.calls.append(FakeCall(system_text(system), chat, options, list(messages)))
+        steps = [turn for turn in messages if isinstance(turn, ModelTurn)]
+        for turn in steps:
+            check_turn(turn)
         if self.delay:
             await asyncio.sleep(self.delay)
 
         if self._answers:
             answer = self._answers.popleft()
+        elif self.script:
+            answer = self.script[min(len(steps), len(self.script) - 1)]
         else:
-            answer = self._default(system_text(system), messages, options)
+            answer = self._default(system_text(system), chat, options)
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, AIGenerationResult):
             return answer
-        input_chars = len(system_text(system) or "") + sum(len(m.content) for m in messages)
+        input_chars = len(system_text(system) or "") + sum(_chars(turn) for turn in messages)
         return fake_result(answer, model=options.model or FAKE_MODEL, input_chars=input_chars)
 
     def _default(
@@ -194,3 +274,11 @@ class FakeClient(BaseAIClient):
 
     async def check_connection(self) -> bool:
         return True
+
+
+def _chars(turn: Turn) -> int:
+    if isinstance(turn, ChatMessage):
+        return len(turn.content)
+    if isinstance(turn, ToolResults):
+        return sum(len(json.dumps(r.payload, ensure_ascii=False)) for r in turn.results)
+    return len(json.dumps(turn.data, ensure_ascii=False))

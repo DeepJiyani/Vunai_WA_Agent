@@ -11,6 +11,7 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     SystemPrompt,
+    Turn,
     system_text,
 )
 from app.integrations.fake_client import FAKE_MODEL, FakeAnswer, FakeCall, FakeClient, fake_result
@@ -70,7 +71,7 @@ class HookedModel(FakeClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         if self.during_call:
@@ -113,7 +114,7 @@ class ClosingModel(FakeClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         asked = system_text(system)
@@ -132,7 +133,8 @@ class ClosingModel(FakeClient):
             return await super().generate_chat(system, messages, options)
 
         options = options or ChatOptions()
-        self.calls.append(FakeCall(asked, list(messages), options))
+        chat = [turn for turn in messages if isinstance(turn, ChatMessage)]
+        self.calls.append(FakeCall(asked, chat, options, list(messages)))
         if self.during_close and asked == summarizer.SUMMARY_PROMPT:
             hook, self.during_close = self.during_close, None
             await hook()

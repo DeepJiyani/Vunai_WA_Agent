@@ -25,6 +25,8 @@ from app.integrations.base import (
     EmbedTask,
     ReasoningEffort,
     SystemPrompt,
+    Turn,
+    chat_only,
     system_text,
 )
 
@@ -143,7 +145,7 @@ class GeminiClient(BaseAIClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         """Generate a conversational reply using Gemini generate_content."""
@@ -156,7 +158,7 @@ class GeminiClient(BaseAIClient):
 
         contents = [
             types.Content(role=_GEMINI_ROLES[m.role], parts=[types.Part(text=m.content)])
-            for m in messages
+            for m in chat_only(messages, "gemini")
         ]
         config = types.GenerateContentConfig(
             system_instruction=system_text(system),

@@ -1,5 +1,6 @@
 """OpenAI API integration module using the official AsyncOpenAI SDK."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from openai import (
@@ -28,6 +29,8 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     SystemPrompt,
+    Turn,
+    chat_only,
     system_text,
 )
 
@@ -73,7 +76,7 @@ class OpenAIClient(BaseAIClient):
     async def generate_chat(
         self,
         system: str | SystemPrompt | None,
-        messages: list[ChatMessage],
+        messages: Sequence[Turn],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
         """Generate a conversational reply using OpenAI Chat Completions API."""
@@ -82,7 +85,9 @@ class OpenAIClient(BaseAIClient):
 
         options = options or ChatOptions()
         target_model = options.model or self.settings.OPENAI_DEFAULT_MODEL
-        params = self._build_params(target_model, system_text(system), messages, options)
+        params = self._build_params(
+            target_model, system_text(system), chat_only(messages, "openai"), options
+        )
         logger.info("Executing OpenAI generation using model: %s", target_model)
 
         try:
