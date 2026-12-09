@@ -101,3 +101,40 @@ async def recall(pool: asyncpg.Pool, embedder: Embedder, user_id: int, message: 
         )
     close_enough = [one.memory.text for one in closest if one.similarity >= SIMILARITY_FLOOR]
     return Recalled(profile, close_enough, "similarity")
+
+
+async def search(
+    pool: asyncpg.Pool, embedder: Embedder, user_id: int, query: str, *, limit: int
+) -> list[memories.Memory]:
+    """The user's facts about ``query``, with their IDs (the ``recall_memory`` tool).
+
+    Facts of kind ``fact`` are found by similarity, or by words if the embedding call
+    fails; who the user is and their preferences are found by the words they share
+    with the query, as they are few.
+
+    Raises:
+        Nothing for a failed embedding call: the search by words takes over.
+    """
+    words = search_words(query)
+    async with pool.acquire() as conn:
+        everything = await memories.list_for_user(conn, user_id)
+    about = [
+        fact
+        for fact in everything
+        if fact.kind != "fact" and set(search_words(fact.text)) & set(words)
+    ]
+    found: list[memories.Memory]
+    try:
+        async with asyncio.timeout(EMBED_TIMEOUT_S):
+            vectors = await embedder.embed([query], task="query", user_id=user_id)
+    except (AppException, DailyQuotaExhausted, TimeoutError) as exc:
+        logger.warning("User %s: no embedding for a search (%s)", user_id, type(exc).__name__)
+        async with pool.acquire() as conn:
+            found = await memories.with_words(conn, user_id, words, limit=limit)
+    else:
+        async with pool.acquire() as conn:
+            closest = await memory_embeddings.closest(
+                conn, user_id=user_id, model=embedder.model, embedding=vectors[0], limit=limit
+            )
+        found = [one.memory for one in closest if one.similarity >= SIMILARITY_FLOOR]
+    return (about + found)[:limit]

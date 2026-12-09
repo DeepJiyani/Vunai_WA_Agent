@@ -2,8 +2,24 @@
 
 from app.agent.registry import Registry
 from app.agent.tools.clock import CurrentTime
+from app.agent.tools.language import SetLanguage
+from app.agent.tools.memory import Forget, ListKnown, RecallMemory, Remember
+from app.memory.embedder import Embedder
+
+# Tools whose finished calls change the user's facts: their embeddings are made after
+# the reply is sent.
+CHANGE_FACTS = frozenset({"remember", "set_language"})
 
 
-def default_registry() -> Registry:
+def default_registry(embedder: Embedder) -> Registry:
     """The tools users get."""
-    return Registry([CurrentTime()])
+    return Registry(
+        [
+            Remember(),
+            Forget(),
+            RecallMemory(embedder),
+            ListKnown(),
+            SetLanguage(),
+            CurrentTime(),
+        ]
+    )

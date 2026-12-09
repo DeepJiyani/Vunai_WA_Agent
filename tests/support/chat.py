@@ -84,7 +84,7 @@ def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> Tu
         session_gap=timedelta(minutes=45),
         late_reply_minutes=15,
         doubt_grace_seconds=120,
-        registry=default_registry(),
+        registry=default_registry(embedder),
     )
 
 

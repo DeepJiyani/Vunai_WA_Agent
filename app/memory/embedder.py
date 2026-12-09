@@ -5,16 +5,23 @@ facts no longer all fit in the prompt. A fact whose embedding call failed is pic
 up later: ``embed_missing`` embeds whatever has no vector of the current model.
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import asyncpg
 
+from app.core.exceptions import AppException
+from app.core.logging import get_logger
 from app.db.repos import memory_embeddings
 from app.integrations.base import BaseAIClient, EmbedTask
 from app.integrations.llm_limiter import LimitedClient, LlmLimiter
+from app.integrations.throttle import DailyQuotaExhausted
+
+logger = get_logger("memory.embedder")
 
 MISSING_PER_RUN = 100  # facts embedded by one call of embed_missing, in one request
+EMBED_TIMEOUT_S = 20.0  # for the facts of one user, after a change
 
 
 @dataclass(frozen=True)
@@ -69,3 +76,20 @@ async def embed_missing(
                 conn, memory_id=fact.id, model=embedder.model, embedding=vector, text=fact.text
             )
     return saved
+
+
+async def embed_user_facts(pool: asyncpg.Pool, embedder: Embedder, user_id: int) -> int:
+    """Embed the user's facts that have no vector, after they were saved or changed.
+
+    A failure is logged, not raised: housekeeping tries again.
+    """
+    try:
+        async with asyncio.timeout(EMBED_TIMEOUT_S):
+            return await embed_missing(pool, embedder, user_id=user_id)
+    except (AppException, DailyQuotaExhausted, TimeoutError) as exc:
+        logger.warning(
+            "User %s: new facts could not be embedded (%s); housekeeping tries again",
+            user_id,
+            type(exc).__name__,
+        )
+        return 0

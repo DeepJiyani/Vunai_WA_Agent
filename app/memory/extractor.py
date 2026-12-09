@@ -102,8 +102,8 @@ def is_english_note(text: str) -> bool:
     return not set(_LATIN_WORD.findall(text.casefold())) & _FIRST_PERSON
 
 
-def _same(text: str) -> str:
-    """Two facts with the same key are the same fact."""
+def fact_key(text: str) -> str:
+    """Two facts with the same key are the same fact (spaces and case aside)."""
     return " ".join(text.split()).casefold()
 
 
@@ -124,7 +124,7 @@ def check_changes(
 
     changes: list[FactChange] = []
     dropped: Counter[str] = Counter()
-    stored = {_same(memory.text): memory for memory in existing}
+    stored = {fact_key(memory.text): memory for memory in existing}
     taken: set[str] = set()  # the texts of the changes accepted so far
     replaced: set[int] = set()
     room = MAX_FACTS_PER_USER - len(existing)
@@ -165,7 +165,7 @@ def check_changes(
             added += 1
         else:
             replaced.add(target.id)
-        taken.add(_same(text))
+        taken.add(fact_key(text))
         changes.append(
             FactChange(
                 action=cast(Action, action),
@@ -187,8 +187,8 @@ def _place(
     replaced: set[int],
 ) -> tuple[str | None, Memory | None]:
     """Why a well-formed change cannot be stored (None if it can), and the fact it replaces."""
-    same_as = stored.get(_same(text))
-    if _same(text) in taken:
+    same_as = stored.get(fact_key(text))
+    if fact_key(text) in taken:
         return "duplicate", None
     if item["action"] == "add":
         return ("duplicate" if same_as else None), None

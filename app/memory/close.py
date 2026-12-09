@@ -21,21 +21,18 @@ import asyncpg
 
 from app.bot import context
 from app.bot.tokens import estimate_tokens
-from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.repos import conversations, memories, messages, sessions
 from app.db.repos.conversations import Claim
 from app.db.repos.sessions import Session
 from app.integrations.base import BaseAIClient, ChatMessage
-from app.integrations.throttle import DailyQuotaExhausted
 from app.memory import extractor, summarizer
-from app.memory.embedder import Embedder, embed_missing
+from app.memory.embedder import Embedder, embed_user_facts
 from app.memory.extractor import FactChange, Said
 
 logger = get_logger("memory.close")
 
 CALLS_TIMEOUT_S = 45.0  # the close holds the user's lock while the model works
-EMBED_TIMEOUT_S = 20.0
 # The most of a session each call reads, in estimated tokens: its newest part.
 CLOSE_INPUT_TOKENS = 12_000
 NOTHING_SAID = "nothing to learn"
@@ -121,23 +118,9 @@ async def close_session(
         )
     result = await _commit(pool, claim, session, summary, changes)
     if result.added or result.replaced:
-        embedded = await _embed_facts(pool, embedder, session.user_id)
+        embedded = await embed_user_facts(pool, embedder, session.user_id)
         result = dataclasses.replace(result, embedded=embedded)
     return result
-
-
-async def _embed_facts(pool: asyncpg.Pool, embedder: Embedder, user_id: int) -> int:
-    """Embed the user's facts that have no vector. A failure is logged, not raised."""
-    try:
-        async with asyncio.timeout(EMBED_TIMEOUT_S):
-            return await embed_missing(pool, embedder, user_id=user_id)
-    except (AppException, DailyQuotaExhausted, TimeoutError) as exc:
-        logger.warning(
-            "User %s: new facts could not be embedded (%s); housekeeping tries again",
-            user_id,
-            type(exc).__name__,
-        )
-        return 0
 
 
 async def _both(

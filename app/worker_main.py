@@ -64,6 +64,12 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> Tur
     model = FAKE_MODEL if fake else settings.AGENT_MODEL
     client = model_client(settings)
     limiter = LlmLimiter(pool, settings.LLM_LIMITS)
+    embedder = Embedder(
+        client=client,
+        limiter=limiter,
+        model=FAKE_MODEL if fake else settings.EMBEDDING_MODEL,
+        dimensions=settings.EMBEDDING_DIMENSIONS,
+    )
     return TurnDeps(
         pool=pool,
         whatsapp=whatsapp,
@@ -72,17 +78,12 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> Tur
         bundle=load_prompt("gemini", model=model),
         context_token_budget=settings.CONTEXT_TOKEN_BUDGET,
         utility_model=FAKE_MODEL if fake else settings.UTILITY_MODEL,
-        embedder=Embedder(
-            client=client,
-            limiter=limiter,
-            model=FAKE_MODEL if fake else settings.EMBEDDING_MODEL,
-            dimensions=settings.EMBEDDING_DIMENSIONS,
-        ),
+        embedder=embedder,
         data_hash_key=settings.DATA_HASH_KEY,
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
-        registry=default_registry(),
+        registry=default_registry(embedder),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,

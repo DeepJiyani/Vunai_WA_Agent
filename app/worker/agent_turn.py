@@ -17,6 +17,7 @@ from app.agent.db_journal import DbJournal, done_outcomes
 from app.agent.digest import build_digest, with_report
 from app.agent.loop import AgentLoop
 from app.agent.registry import ToolScope
+from app.agent.tools import CHANGE_FACTS
 from app.bot import context
 from app.bot.reply import BotReply, generate_reply
 from app.core.exceptions import AppException
@@ -70,6 +71,7 @@ class Answer:
     kind: Kind
     history_overflowed: bool = False  # older turns did not fit: fold them after the send
     run_end: RunEnd | None = None  # None: the run failed; its digest comes from the journal
+    facts_changed: bool = False  # embed the user's new facts after the send
 
 
 @dataclass(frozen=True)
@@ -196,6 +198,7 @@ async def model_reply(
         "reply" if result.from_model else "fallback",
         history_overflowed=prompt.history_overflowed,
         run_end=RunEnd(result.status, result.digest),
+        facts_changed=bool(CHANGE_FACTS.intersection(result.done_tools)),
     )
 
 

@@ -28,7 +28,7 @@ from app.db.repos.outbound import Kind
 from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.whatsapp_client import SendOutcome
-from app.memory.embedder import Embedder
+from app.memory.embedder import Embedder, embed_user_facts
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox
@@ -140,7 +140,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     earlier_turns = max(e.attempts for e in batch)  # turns that started on these before
     error: str | None = None
     kind: Kind = "fallback"
-    fold_after = False
+    fold_after = facts_changed = False
     run_end: agent_turn.RunEnd | None = None
     if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
         # Turns on these messages keep dying: stop trying, so they cannot use up the quota.
@@ -178,7 +178,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
             )
             return outcome.seconds  # nothing is committed: the messages stay open
         body, kind, fold_after = outcome.body, outcome.kind, outcome.history_overflowed
-        run_end = outcome.run_end
+        run_end, facts_changed = outcome.run_end, outcome.facts_changed
         crash_points.reached("after_llm")
 
     draft_id = await _commit(
@@ -201,6 +201,8 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         status,
         time.monotonic() - started,
     )
+    if facts_changed:  # the reply went first; a failure leaves it to housekeeping
+        await embed_user_facts(deps.pool, deps.embedder, user.id)
     if fold_after and session is not None:
         await session_work.fold_session(deps, claim, session.id, up_to_id=chat[-1].id)
     return 0

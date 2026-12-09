@@ -58,6 +58,12 @@ async def get(conn: Connection, user_id: int) -> User | None:
     return _user(row) if row else None
 
 
+async def set_language(conn: Connection, user_id: int, language: Language) -> bool:
+    """The language of the user's fixed texts, as they asked; False if no such user."""
+    result = await conn.execute("UPDATE users SET language = $2 WHERE id = $1", user_id, language)
+    return result == "UPDATE 1"
+
+
 async def find(conn: Connection, *, wa_user_id: str | None, phone: str | None) -> User | None:
     """The user with this BSUID or phone number; a BSUID match wins."""
     row = await conn.fetchrow(

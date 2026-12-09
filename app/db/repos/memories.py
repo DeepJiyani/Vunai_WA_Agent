@@ -1,13 +1,15 @@
 """The ``memories`` table: lasting facts about a user.
 
 Facts are in plain English with names in their original script. A fact is added or
-replaced in place, never deleted on its own; all of a user's facts go with the user.
+replaced in place; it is deleted only when the user asks (the ``forget`` tool), and
+all of a user's facts go with the user.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, cast
+from uuid import UUID
 
 import asyncpg
 
@@ -51,11 +53,13 @@ async def add(
     text: str,
     importance: int,
     source_session_id: int | None = None,
+    tool_key: UUID | None = None,
 ) -> Memory:
+    """``tool_key`` is the key of the tool call that saved the fact, if one did."""
     row = await conn.fetchrow(
         f"""
-        INSERT INTO memories (user_id, kind, text, importance, source_session_id)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO memories (user_id, kind, text, importance, source_session_id, tool_key)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING {COLUMNS}
         """,
         user_id,
@@ -63,6 +67,7 @@ async def add(
         text,
         importance,
         source_session_id,
+        tool_key,
     )
     assert row is not None  # an insert always returns its row
     return from_row(row)
@@ -101,6 +106,21 @@ async def replace(
         return False
     await conn.execute("DELETE FROM memory_embeddings WHERE memory_id = $1", memory_id)
     return True
+
+
+async def delete(conn: Connection, user_id: int, memory_ids: Sequence[int]) -> list[Memory]:
+    """Delete those of the user's facts that have these IDs (their embeddings go with
+    them); returns the facts deleted. Another user's IDs delete nothing."""
+    rows = await conn.fetch(
+        f"""
+        DELETE FROM memories WHERE user_id = $1 AND id = ANY($2::bigint[])
+        RETURNING {COLUMNS}
+        """,
+        user_id,
+        list(memory_ids),
+    )
+    order = {memory_id: n for n, memory_id in enumerate(memory_ids)}
+    return sorted((from_row(row) for row in rows), key=lambda m: order[m.id])
 
 
 async def list_for_user(

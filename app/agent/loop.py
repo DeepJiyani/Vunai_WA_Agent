@@ -14,6 +14,7 @@ again later" and a fixed text, and the journal keeps the run open meanwhile.
 """
 
 import asyncio
+import dataclasses
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -81,6 +82,7 @@ class RunResult:
     reports: tuple[Report, ...]
     checkable: tuple[str, ...]  # values the reply may quote (the number check)
     tool_calls: int  # calls the model asked for, refused ones included
+    done_tools: tuple[str, ...] = ()  # the names of the calls that were done, in order
 
 
 class AgentLoop:
@@ -249,8 +251,9 @@ class AgentLoop:
     # -- the end of a run --------------------------------------------------------------
 
     def _finished(self, status: RunEnd, text: str, *, from_model: bool) -> RunResult:
-        outcomes = [c.outcome for s in self._steps for c in s.calls if c.outcome is not None]
-        done = [o for o in outcomes if o.status == "done"]
+        calls = [c for s in self._steps for c in s.calls]
+        done_calls = [c for c in calls if c.outcome is not None and c.outcome.status == "done"]
+        done = [c.outcome for c in done_calls if c.outcome is not None]
         result = RunResult(
             status=status,
             text=text,
@@ -258,7 +261,8 @@ class AgentLoop:
             digest=build_digest(o.digest_line for o in done if o.digest_line),
             reports=tuple(o.report for o in done if o.report is not None),
             checkable=tuple(value for o in done for value in o.checkable),
-            tool_calls=sum(len(s.calls) for s in self._steps),
+            tool_calls=len(calls),
+            done_tools=tuple(c.call.name for c in done_calls),
         )
         logger.info(
             "Agent run %s: %s model call(s), %s tool call(s), %.1f s of work",
@@ -275,15 +279,7 @@ class AgentLoop:
         text = with_report(
             fallback_text(status, self._language), unfinished.reports, self._language
         )
-        return RunResult(
-            status=unfinished.status,
-            text=text,
-            from_model=False,
-            digest=unfinished.digest,
-            reports=unfinished.reports,
-            checkable=unfinished.checkable,
-            tool_calls=unfinished.tool_calls,
-        )
+        return dataclasses.replace(unfinished, text=text)
 
     # -- helpers -------------------------------------------------------------------------
 
