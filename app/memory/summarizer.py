@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.integrations.base import BaseAIClient, ChatMessage
 from app.memory.json_call import UnusableAnswer, ask_json
+from app.memory.numbers import remove_long_numbers
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 FOLD_PROMPT = (PROMPTS_DIR / "fold.md").read_text(encoding="utf-8").strip()
@@ -96,7 +97,8 @@ async def _notes(
         answer=Summary,
         max_tokens=max_tokens,
     )
-    notes = " ".join(answer.summary.split())
+    # The prompts say so too, but code makes sure: no OTP or card number is kept.
+    notes = remove_long_numbers(" ".join(answer.summary.split()))
     if not notes:
         raise UnusableAnswer("utility", "empty notes")
     return notes

@@ -14,10 +14,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from app.bot.language import script_shares
 from app.core.logging import get_logger
 from app.db.repos.memories import KINDS, Memory, MemoryKind
 from app.integrations.base import BaseAIClient
 from app.memory.json_call import UnusableAnswer, ask_json_value
+from app.memory.numbers import has_long_number
 from app.memory.summarizer import written_date
 
 logger = get_logger("memory.extractor")
@@ -58,12 +60,17 @@ FACTS_SCHEMA: dict[str, Any] = {
     "required": ["facts"],
 }
 
-# A password, PIN, OTP, card, bank or ID number is six or more digits in a row, or
-# digits in groups ("4111 1111 1111 1111") that are eleven or more together. A date
-# with a time next to it stays below that.
-_DIGIT_RUN = re.compile(r"\d{6,}")
-_BETWEEN_DIGITS = re.compile(r"(?<=\d)[ .\-](?=\d)")
-_GROUPED_RUN = re.compile(r"\d{11,}")
+# A fact is a note in English about the user. One that is mostly in another script,
+# or that speaks as the user ("I", "hu", "maru"), is the user's message copied.
+MIN_LATIN_SHARE = 0.3
+_FIRST_PERSON = frozenset(
+    {
+        "i", "i'm", "im", "my", "me", "mine", "myself",
+        "hu", "hun", "chhu", "chu", "maru", "mari", "maro", "mara", "mane",
+        "hoon", "mera", "meri", "mere", "mujhe",
+    }
+)  # fmt: skip
+_LATIN_WORD = re.compile(r"[a-z']+")
 
 
 @dataclass(frozen=True)
@@ -85,10 +92,12 @@ class Said:
     text: str
 
 
-def has_long_number(text: str) -> bool:
-    if _DIGIT_RUN.search(text):
-        return True
-    return _GROUPED_RUN.search(_BETWEEN_DIGITS.sub("", text)) is not None
+def is_english_note(text: str) -> bool:
+    """Whether a fact is written as a note in English about the user, with names
+    in their own script, rather than as the user's own words."""
+    if script_shares(text).get("latin", 0.0) < MIN_LATIN_SHARE:
+        return False
+    return not set(_LATIN_WORD.findall(text.casefold())) & _FIRST_PERSON
 
 
 def _same(text: str) -> str:
@@ -138,6 +147,8 @@ def check_changes(
             reason = "too long"
         elif has_long_number(text):
             reason = "long number"
+        elif not is_english_note(text):
+            reason = "not an English note"
         else:
             reason, target = _place(item, text, existing, stored, taken, replaced)
             if reason is None and action == "add":

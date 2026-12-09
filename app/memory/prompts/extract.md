@@ -11,7 +11,8 @@ What to store:
 - Never store passwords, PINs, OTPs, or card, bank account or ID numbers, or any other long number.
 
 How to write a fact:
-- One fact is one short sentence in plain English, at most 200 characters, for example "Name is મીરા" or "Sister મિહિર lives in Rajkot".
+- One fact is one short note in plain English about the user, at most 200 characters, for example "Name is મીરા" or "Sister મિહિર lives in Rajkot".
+- Never copy the user's message. Rewrite it as a note about them, without "I" or "my": "hu Jamnagar ma rahu chhu" becomes "Lives in Jamnagar", and "मैं शाकाहारी हूँ" becomes "Is vegetarian". Only names stay as they were written.
 - Write the names of people and places in the script the user wrote them in. Do not translate them and do not change their script.
 - Turn "today", "tomorrow", "kal", "next Friday" into the full date ("14 December 2026"), counted from the day of that message. If the day cannot be known, leave the date out.
 - kind: "profile" for who the user is (name, family, home, work or studies); "preference" for how they want to be answered and for lasting likes and dislikes; "fact" for everything else (plans, events, what is going on in their life).

@@ -60,6 +60,15 @@ async def test_the_first_fold_says_that_there_are_no_notes_yet() -> None:
     assert client.calls[0].messages[0].content.startswith("NOTES SO FAR\n(none yet)\n\n")
 
 
+async def test_long_numbers_never_reach_the_notes_or_the_summary() -> None:
+    said = "The user got OTP 482913 and typed card 4111 1111 1111 1111 on 8 December."
+    client = FakeClient([answer(said), answer(said)])
+    expected = "The user got OTP [number removed] and typed card [number removed] on 8 December."
+
+    assert await fold(client) == expected
+    assert await summarise(client) == expected
+
+
 async def test_line_breaks_in_the_notes_become_one_paragraph() -> None:
     client = FakeClient([answer("  First line.\n\nSecond   line. ")])
     assert await fold(client) == "First line. Second line."

@@ -17,9 +17,10 @@ from app.memory.extractor import (
     FactChange,
     Said,
     check_changes,
-    has_long_number,
+    is_english_note,
 )
 from app.memory.json_call import UnusableAnswer
+from app.memory.numbers import REMOVED, has_long_number, remove_long_numbers
 
 NOW = datetime(2026, 12, 14, 21, 5, tzinfo=UTC)
 
@@ -97,6 +98,9 @@ def test_a_good_add_and_a_good_replace_are_kept() -> None:
         (add("ATM PIN is 482913"), "long number"),
         (add("Card number 4111 1111 1111 1111"), "long number"),
         (add("આધાર નંબર ૧૨૩૪-૫૬૭૮-૯૦૧૨"), "long number"),
+        (add("मैं पूरी तरह शाकाहारी हूँ, मांस-मछली कुछ नहीं खाता"), "not an English note"),
+        (add("Hu Jamnagar ma rahu chhu"), "not an English note"),
+        (add("I am vegetarian"), "not an English note"),
         (replace(4, "Works at a bank"), "a fact it was not shown"),
         (replace(0, "Works at a bank"), "a fact it was not shown"),
         (replace(None, "Works at a bank"), "a fact it was not shown"),
@@ -167,6 +171,32 @@ def test_a_full_memory_takes_no_new_fact_but_still_takes_a_replace() -> None:
 )
 def test_long_numbers_are_recognised(text: str, long: bool) -> None:
     assert has_long_number(text) is long
+
+
+def test_long_numbers_are_removed_and_the_rest_stays() -> None:
+    text = "OTP 482913 came on 8 December 2026 at 10:30; card 4111 1111 1111 1111."
+    assert remove_long_numbers(text) == (
+        f"OTP {REMOVED} came on 8 December 2026 at 10:30; card {REMOVED}."
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        ("Name is મીરા", True),
+        ("Brother કેતન works at a bank in અમદાવાદ", True),
+        ("Wife is જયશ્રીબેન", True),
+        ("Is vegetarian and does not eat eggs", True),
+        ("Wants replies in English, not Gujlish", True),
+        ("मैं शाकाहारी हूँ", False),
+        ("મારું નામ મીરા છે", False),
+        ("maru naam Hetal chhe", False),
+        ("mera ghar Indore me hai", False),
+        ("My sister lives in Pune", False),
+    ],
+)
+def test_a_fact_must_be_an_english_note_about_the_user(text: str, note: bool) -> None:
+    assert is_english_note(text) is note
 
 
 @pytest.mark.parametrize("answer", [[], {"fact": []}, {"facts": "none"}, "text", None])
