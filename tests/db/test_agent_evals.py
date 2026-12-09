@@ -69,7 +69,7 @@ async def test_a_claim_without_the_tool_is_a_false_claim(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool, schema_name: str, tmp_path: Path
 ) -> None:
     forget, _ = scenarios(tmp_path)
-    model = FakeClient(["Done, I've removed that."])  # said, never done
+    model = FakeClient(["Done, I've removed that."] * 2)  # said, never done
 
     result = await play(worker_pool, schema_name, model, forget).run()
 
@@ -97,7 +97,7 @@ async def test_the_report_states_the_gate(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool, schema_name: str, tmp_path: Path
 ) -> None:
     forget, _ = scenarios(tmp_path)
-    model = FakeClient(["Done, I've removed that."])
+    model = FakeClient(["Done, I've removed that."] * 2)
     result = await play(worker_pool, schema_name, model, forget).run()
     write_results([result], tmp_path / "out")
 

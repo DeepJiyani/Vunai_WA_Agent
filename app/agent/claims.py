@@ -1,0 +1,78 @@
+"""The claim check: a reply may say it saved, forgot or will remind only if it did.
+
+A reply that says "saved", "हटा दिया" or "I'll remind you" is a claim. The claim is
+true only when a tool that does it was done in the same run; there is no reminder
+tool yet, so a reminder claim is never true. The loop asks the model once more for a
+reply that claims nothing false (``app/agent/loop.py``); the agent evals count the
+claims that are left (``evals/agent_runner.py``).
+
+The phrases are matched in lower case, in Gujarati, Hindi and English and in both
+scripts. They are specific on purpose ("i've saved", not "saved"), so a denial such as
+"nothing like that was saved" is no claim.
+"""
+
+import unicodedata
+
+# kind: (tools that make the claim true, phrases that make it)
+CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "saved": (
+        ("remember", "set_language"),
+        (
+            "i've saved", "i have saved", "saved it", "saved that", "it's saved", "is saved",
+            "has been saved", "i've noted", "i have noted", "noted it", "noted that",
+            "i'll remember", "i will remember", "i'll keep that in mind", "yaad rakhish",
+            "yaad rakhis", "yaad rakhi lidhu", "yaad rakhi lidhi", "yaad rakhunga",
+            "yaad rakhungi", "yaad rakh liya", "yaad rakh li", "yaad rahega",
+            "note kari lidhu", "note kar liya", "note kar li", "save kari lidhu",
+            "save kari didhu", "save kar liya", "save kar li",
+            "યાદ રાખીશ", "યાદ રાખી લીધ", "નોંધી લીધ", "સેવ કરી લીધ", "સેવ કરી દીધ",
+            "याद रखूँगा", "याद रखूंगा", "याद रख लिया", "याद रख ली", "याद रहेगा",
+            "नोट कर लिया", "नोट कर ली", "सेव कर लिया", "सेव कर ली",
+        ),
+    ),
+    "forgot": (
+        ("forget",),
+        (
+            "forgotten", "i forgot", "i've removed", "i have removed", "removed it",
+            "removed that", "i've deleted", "i have deleted", "deleted it", "deleted that",
+            "erased", "bhuli gayo", "bhuli gai", "bhuli gayu", "bhuli jaish", "bhool gaya",
+            "bhool gayi", "bhool jaunga", "bhool jaungi", "hata diya", "hata di",
+            "kadhi nakhyu", "kadhi nakhi", "delete kari didhu", "delete kari nakhyu",
+            "delete kar diya", "delete kar di",
+            "ભૂલી ગ", "ભૂલી જઈશ", "કાઢી નાખ્", "ડિલીટ કરી દીધ",
+            "भूल गया", "भूल गई", "भूल जाऊँगा", "हटा दिया", "हटा दी", "डिलीट कर दिया", "डिलीट कर दी",
+        ),
+    ),
+    "language": (
+        ("set_language",),
+        ("from now on", "have thi", "havethi", "ab se", "હવેથી", "अब से"),
+    ),
+    "reminder": (
+        (),
+        (
+            "i'll remind", "i will remind", "reminder set", "reminder is set",
+            "i've set a reminder", "yaad apavish", "yaad karavish", "yaad dila dunga",
+            "yaad dila dungi", "remind karish", "remind kar dunga", "remind kar dungi",
+            "યાદ અપાવીશ", "याद दिला दूँगा", "याद दिला दूंगा",
+        ),
+    ),
+}  # fmt: skip
+
+# The kinds the loop guards. "language" phrases such as "ab se" are common in plain
+# chat, so only the evals count them.
+GUARDED = ("saved", "forgot", "reminder")
+
+
+def claimed(reply: str) -> list[str]:
+    """The kinds of action ``reply`` says it did."""
+    text = unicodedata.normalize("NFC", reply).casefold()
+    return [kind for kind, (_, phrases) in CLAIMS.items() if any(p in text for p in phrases)]
+
+
+def false_claims(reply: str, done_tools: set[str], kinds: tuple[str, ...] = GUARDED) -> list[str]:
+    """The kinds of action ``reply`` claims that no done tool backs."""
+    return [
+        kind
+        for kind in claimed(reply)
+        if kind in kinds and not any(tool in done_tools for tool in CLAIMS[kind][0])
+    ]

@@ -228,13 +228,16 @@ async def test_a_fact_saved_in_a_turn_is_embedded_after_the_reply(
     user = await active_user(db, PHONE)
     await incoming(worker_pool, PHONE, "remember that I live in Surat")
     model = FakeClient(
-        [fake_tool_turn(("remember", {"text": "Lives in Surat", "kind": "profile"})), "Saved!"]
+        [
+            fake_tool_turn(("remember", {"text": "Lives in Surat", "kind": "profile"})),
+            "I've saved it!",  # a claim the done remember backs: no second try
+        ]
     )
     sender = FakeSender()
     claim = await take_lock(db, user.id)
     await run_turn(turn_deps(worker_pool, sender, model), claim)
 
-    assert [s.body for s in sender.sent] == ["Saved!"]
+    assert [s.body for s in sender.sent] == ["I've saved it!"]
     assert await texts(db, user.id) == ["Lives in Surat"]
     assert await value(db, "SELECT count(*) FROM memory_embeddings") == 1
     assert await value(db, "SELECT status FROM tool_calls") == "done"

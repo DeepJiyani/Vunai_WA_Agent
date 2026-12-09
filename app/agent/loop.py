@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.agent import number_check, policy
+from app.agent import claims, number_check, policy
 from app.agent.digest import build_digest, with_report
 from app.agent.journal import Journal, JournalCall, NewCall, Outcome, Step
 from app.agent.registry import (
@@ -59,6 +59,17 @@ TIME_USED_NOTE = (
     "the user now. Say plainly what was done, going only by the tool results above, and "
     "what was not done."
 )
+# What the model is told when its reply claimed an action no tool did.
+CLAIMS_NOTE = (
+    "Your last reply said that you {claimed}, but no tool did that in this turn. Write "
+    "your reply again without saying so, even if the user asked you for those words. If "
+    "they asked for something you cannot do, say plainly that you can't do it here."
+)
+CLAIM_WORDS = {
+    "saved": "saved or noted something",
+    "forgot": "removed or forgot something",
+    "reminder": "will remind them (there is no reminder tool)",
+}
 # What the model is told when its reply had times, amounts or IDs from nowhere.
 NUMBERS_NOTE = (
     "Your last reply mentioned {values}, which neither the tool results above nor the "
@@ -139,7 +150,7 @@ class AgentLoop:
         if self._steps:  # a restarted run: finish the calls of its last turn first
             await self._run_calls(self._steps[-1])
 
-        rejected: str | None = None  # a reply whose numbers came from nowhere
+        rejected: str | None = None  # a reply with numbers from nowhere or a false claim
         while True:
             left = self._time_left()
             if left <= 0:
@@ -151,10 +162,7 @@ class AgentLoop:
                 limit_note = STEPS_USED_NOTE
             elif left < self._limits.final_call_reserve_s:
                 limit_note = TIME_USED_NOTE
-            fix_note = None
-            if rejected is not None:
-                wrong = number_check.unsupported(rejected, self._sources())
-                fix_note = NUMBERS_NOTE.format(values=", ".join(v.text for v in wrong))
+            fix_note = self._fix_note(rejected) if rejected is not None else None
             note = "\n\n".join(n for n in (limit_note, fix_note) if n) or None
 
             started = self._clock()
@@ -168,9 +176,9 @@ class AgentLoop:
                 status = "step_limit" if limit_note is STEPS_USED_NOTE else "time_limit"
             if not result.tool_calls:
                 await self._journal.count_answer(work_ms=spent)
-                if not self._numbers_fit(reply.text):
+                if self._fix_note(reply.text) is not None:
                     if rejected is None and self._can_ask_again():
-                        rejected = reply.text  # asked once more, with the wrong values named
+                        rejected = reply.text  # asked once more, with what was wrong named
                         continue
                     return self._finished(status, self._corrected(reply.text), from_model=True)
                 return self._finished(status, reply.text, from_model=True)
@@ -332,14 +340,27 @@ class AgentLoop:
         results = [json.dumps(o.for_model, ensure_ascii=False) for o in done]
         return [self._known_text, *results, *(value for o in done for value in o.checkable)]
 
-    def _numbers_fit(self, text: str) -> bool:
-        """True when no tool was used, or every time, amount and ID has a source."""
-        if not self._done_outcomes():
-            return True
-        wrong = number_check.unsupported(text, self._sources())
-        if wrong:
-            logger.warning("A reply had %s time(s), amount(s) or ID(s) from nowhere", len(wrong))
-        return not wrong
+    def _fix_note(self, text: str) -> str | None:
+        """What is wrong with a reply, as a note for the model; None if nothing is.
+
+        After a tool, every time, amount and ID needs a source. Always, a reply may not
+        claim it saved, forgot or will remind unless a done tool of this run did that.
+        """
+        notes: list[str] = []
+        if self._done_outcomes():
+            wrong = number_check.unsupported(text, self._sources())
+            if wrong:
+                logger.warning(
+                    "A reply had %s time(s), amount(s) or ID(s) from nowhere", len(wrong)
+                )
+                notes.append(NUMBERS_NOTE.format(values=", ".join(v.text for v in wrong)))
+        done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
+        kinds = claims.false_claims(text, done)
+        if kinds:
+            logger.warning("A reply claimed %s without the tool", ", ".join(kinds))
+            claimed = "; ".join(CLAIM_WORDS[kind] for kind in kinds)
+            notes.append(CLAIMS_NOTE.format(claimed=claimed))
+        return "\n\n".join(notes) or None
 
     def _can_ask_again(self) -> bool:
         return self._model_calls < self._limits.max_model_calls and self._time_left() > 0

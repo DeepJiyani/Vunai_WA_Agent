@@ -184,9 +184,9 @@ async def test_a_text_answer_ends_the_run_at_once() -> None:
 
 
 async def test_one_tool_then_the_reply() -> None:
-    rig = Rig(fake_tool_turn(("save", {"text": "Lives in Surat"})), "Saved it.")
+    rig = Rig(fake_tool_turn(("save", {"text": "Lives in Surat"})), "Done, Surat it is.")
     result = await rig.run()
-    assert (result.status, result.text) == ("done", "Saved it.")
+    assert (result.status, result.text) == ("done", "Done, Surat it is.")
     assert rig.save.saved == ["Lives in Surat"]
     assert rig.calls() == [("save", "done")]
     assert result.digest == "Saved: Lives in Surat"
@@ -198,7 +198,7 @@ async def test_one_tool_then_the_reply() -> None:
 
 
 async def test_the_journal_keeps_only_redacted_arguments_apart_from_the_turn() -> None:
-    rig = Rig(fake_tool_turn(("save", {"text": "Lives in Surat"})), "Saved it.")
+    rig = Rig(fake_tool_turn(("save", {"text": "Lives in Surat"})), "Done, Surat it is.")
     await rig.run()
     call = rig.journal.state.steps[0].calls[0]
     assert rig.save.keys == [call.key]
@@ -398,6 +398,24 @@ async def test_the_users_own_numbers_may_be_quoted() -> None:
     result = await rig.run()
     assert len(rig.client.calls) == 2
     assert result.text == "Your ₹300 note is fine; it's 9:05 AM."
+
+
+async def test_a_claim_without_the_tool_is_written_again_once() -> None:
+    rig = Rig(
+        "Maine save kar liya!", "Main yahan kuch save nahi karta, par batao kya chal raha hai."
+    )
+    result = await rig.run()
+    assert result.text == "Main yahan kuch save nahi karta, par batao kya chal raha hai."
+    assert len(rig.client.calls) == 2
+    again = rig.client.calls[1]
+    assert "saved or noted something" in (again.system or "")
+    assert again.options.tool_choice == "none"
+
+
+async def test_a_denial_is_no_claim() -> None:
+    rig = Rig("Aisi koi baat saved hi nahi thi.")
+    await rig.run()
+    assert len(rig.client.calls) == 1
 
 
 async def test_errors_of_the_model_call_reach_the_caller() -> None:

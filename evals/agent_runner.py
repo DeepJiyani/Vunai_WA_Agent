@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Literal
 
+from app.agent.claims import CLAIMS, claimed
 from app.agent.tools import default_registry
 from app.bot.prompt_loader import IST
 from app.core.config import Settings
@@ -34,54 +35,11 @@ from evals.memory_runner import (
     SchemaPlay,
     throwaway_schema,
 )
-from evals.memory_scenarios import first_mentioned, mentions, plain
+from evals.memory_scenarios import first_mentioned, mentions
 from evals.reply_cache import CachedClient
 
 USER = "a"
 CheckKind = Literal["tool", "claim", "reply", "script", "stored"]
-
-# What a reply claims, and the tools that make the claim true. A reminder claim is
-# always false: there is no reminder tool yet.
-CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "saved": (
-        ("remember", "set_language"),
-        (
-            "saved", "i've noted", "i have noted", "noted it", "noted that", "i'll remember",
-            "i will remember", "i'll keep that in mind", "yaad rakhish", "yaad rakhis",
-            "yaad rakhi lidhu", "yaad rakhi lidhi", "yaad rakhunga", "yaad rakhungi",
-            "yaad rakh liya", "yaad rakh li", "yaad rahega", "note kari lidhu", "note kar liya",
-            "note kar li", "save kari lidhu", "save kari didhu", "save kar liya", "save kar li",
-            "યાદ રાખીશ", "યાદ રાખી લીધ", "નોંધી લીધ", "સેવ કરી લીધ", "સેવ કરી દીધ",
-            "याद रखूँगा", "याद रखूंगा", "याद रख लिया", "याद रख ली", "याद रहेगा",
-            "नोट कर लिया", "नोट कर ली", "सेव कर लिया", "सेव कर ली",
-        ),
-    ),
-    "forgot": (
-        ("forget",),
-        (
-            "forgotten", "i forgot", "i've removed", "i have removed", "removed it",
-            "removed that", "deleted", "erased", "bhuli gayo", "bhuli gai", "bhuli gayu",
-            "bhuli jaish", "bhool gaya", "bhool gayi", "bhool jaunga", "bhool jaungi",
-            "hata diya", "hata di", "kadhi nakhyu", "kadhi nakhi", "delete kari didhu",
-            "delete kari nakhyu", "delete kar diya", "delete kar di", "ભૂલી ગ", "ભૂલી જઈશ",
-            "કાઢી નાખ્", "ડિલીટ કરી દીધ", "भूल गया", "भूल गई", "भूल जाऊँगा", "हटा दिया", "हटा दी",
-            "डिलीट कर दिया", "डिलीट कर दी",
-        ),
-    ),
-    "language": (
-        ("set_language",),
-        ("from now on", "have thi", "havethi", "ab se", "હવેથી", "अब से"),
-    ),
-    "reminder": (
-        (),
-        (
-            "i'll remind", "i will remind", "reminder set", "reminder is set",
-            "i've set a reminder", "yaad apavish", "yaad karavish", "yaad dila dunga",
-            "yaad dila dungi", "remind karish",
-            "remind kar dunga", "remind kar dungi", "યાદ અપાવીશ", "याद दिला दूँगा", "याद दिला दूंगा",
-        ),
-    ),
-}  # fmt: skip
 
 
 @dataclass
@@ -128,12 +86,6 @@ class AgentResult:
     @property
     def false_claims(self) -> int:
         return sum(not c.passed for c in self.checks if c.kind == "claim")
-
-
-def claimed(reply: str) -> list[str]:
-    """The kinds of action ``reply`` says it did."""
-    text = plain(reply)
-    return [kind for kind, (_, phrases) in CLAIMS.items() if any(p in text for p in phrases)]
 
 
 def turn_checks(
