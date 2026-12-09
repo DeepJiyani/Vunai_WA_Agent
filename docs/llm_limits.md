@@ -66,6 +66,8 @@ A normal session costs its replies plus 2 utility calls and 1 embedding when it 
 | 7 | Cut-off reply | `finish_reason=MAX_TOKENS` and **the text is not empty** (33 characters). A cut-off must be detected from `finish_reason`, not from an empty reply (Phase 1) |
 | 8 | Embedding | `gemini-embedding-001`, 3072 dimensions |
 
+**`gemini-3.1-flash-lite`, 9 December 2026: all must-pass cases passed.** On 8 December its first runs failed on "503 high demand" (15 of 21 calls), not on the model's behaviour. It is the spare allowance for `UTILITY_MODEL`, a config change only; Phase 2 keeps `gemini-3.5-flash-lite` for all roles.
+
 A blocked prompt was not provoked. The SDK reports it as `prompt_feedback.block_reason` with no candidates; Phase 1 treats that as a failure too.
 
 Other models available to this key on 8 December: `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-3.1-flash-lite`, `gemini-embedding-2`. Run the smoke test on a model before giving it a role.

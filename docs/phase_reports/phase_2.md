@@ -9,11 +9,11 @@ Phase 2 was planned for 9 to 16 December. The building was finished, and the aut
 | Item | Result | Evidence |
 |---|---|---|
 | **G1** Facts told today are recalled in a new session after a full restart | **Passed** (9 December, on your phone) | Test C1: facts are learned and the session closed in one process, then a newly started worker process answers with them. On your phone: three messages in Gujarati, Hindi and English (12:18 to 12:34 PM); the session was closed at 12:36 PM with a summary and the facts `Lives in જામનગર` and `Works as a civil engineer`; the API and the worker were restarted at 12:41 PM; in a new session the three questions were answered correctly. The dish ("Likes पनीर बटर मसाला") came back from the summary, not from a stored fact: my own check had dropped that fact (section 4, fixed in `bfeebaf`) |
-| **G2** The prompt stays under budget in a 200-message conversation | **Passed** | Test D8 (`test_a_200_message_conversation_stays_inside_the_budget`). The largest real input of any chat call on your phone on the gate day: 2,854 tokens, against the budget of 6,000 (the eval calls are added when the runs end) |
+| **G2** The prompt stays under budget in a 200-message conversation | **Passed** | Test D8 (`test_a_200_message_conversation_stays_inside_the_budget`). The largest real input of any chat or eval call on the gate day (`llm_calls` of the last 30 hours, covering both quota days of the gate): 3,300 tokens, against the budget of 6,000. The largest call from your phone: 2,854 |
 | **G3** "Delete my data" leaves no rows for that user | **Passed** (9 December, on your phone) | Test D15 gives a user a row in every table that refers to users (read from the database catalogue), sends DELETE MY DATA and YES, and finds no row left in any of them. On your own number at 1:25 PM: before, 39 messages, 22 replies, 22 events, 3 sessions, 2 facts, 1 conversation and 38 `llm_calls`; after, 0 rows in every table that refers to users, and no user row. The marker is one row of two 64-character hashes, with no number. Two messages sent afterwards ("main kidhar rehta hu?", "hii") got no reply and left no row. `llm_calls` kept its counters without the user ID. The number was invited again with `--force` |
 | **G4** `scripts/check.ps1` is green | **Passed** | ruff, the format check and pyright: 0 problems. pytest: **772 passed** (447 after Phase 1) |
-| **G5** No drop in the language evals | **Pending** | The last 14 conversations of the run `evals/results/20261209-104611` were started at 1:33 PM IST on 9 December; the result is added when it ends |
-| **G6** The memory evals pass | **Pending** | The ten scenarios were started at 1:33 PM IST on 9 December on the final code; the result is added when it ends |
+| **G5** No drop in the language evals | **Passed** | `evals/results/20261209-104611`, 44 conversations, 129 turns, prompt version `bd8307b5da61`: **1929 of 1935 checks (99.69%)**, 0 errors. The bar was 98.64% (the Phase 1 baseline of 99.64% minus one point) with 0 errors. The 6 failed checks: 3 times an either-or question (CONV-05), 2 times a romanized reply that was not romanized (LANG-02), once an AI-ism (CONV-03). The run was done in two parts on 9 December because Gemini's daily limit ended the first part; the second part had two infrastructure faults (a 503 and a failed DNS lookup), each retried, none recorded as an error |
+| **G6** The memory evals pass | **Passed** | `evals/results/memory-20261209-134135`, ten scenarios, final code, 0 scenarios with an error: **recall 29 of 31 (93.5%)** against the bar of 90%; **absent 37 of 37**; **script 37 of 37** against 95%. The two misses are named in section 7. Two earlier runs the same day found the faults of section 4 |
 | **G7** An overload gives "couldn't reply" only after five failed tries | **Passed** | Test D19: two failed turns wait 30 and 90 seconds and send nothing; a success on the third gives one reply; five failed tries give one "couldn't reply" |
 
 ## 2. What was built
@@ -75,13 +75,14 @@ Phase 2 was planned for 9 to 16 December. The building was finished, and the aut
 | `e2f8868` | Gate fix: memory evals pause on the provider's daily limit; the moved-city check |
 | `a63c62d` | Your decision: only Gemini's own refusal ends the day; the limiter stops counting daily calls |
 | `bfeebaf` | Gate fix: a fact with a name in another script is kept when it starts in English |
-| (next commit) | Step 16: this report, finished when the eval runs end |
+| `ebbfae1` | The report draft |
+| (next commit) | Step 16: this report, finished |
 
 ## 3. Tests
 
 | | After Phase 1 | After Phase 2 |
 |---|---|---|
-| Tests | 447 | 777 |
+| Tests | 447 | 772 |
 | New database tests | | sessions, the context budget, the fold, the close and its failures, recall, two users, embeddings, the commands, deletion across every table, retention, the memory eval runner |
 | Across processes | 4 crash points, the PC off, webhook to delivered reply | also: a new worker process remembers what an earlier one learned (C1) |
 
@@ -123,17 +124,19 @@ The same run also showed that the gate does not fit in one quota day when develo
 | Item | Who | When |
 |---|---|---|
 | Phone checks for G1 and G3 | Done on 9 December | |
-| Read the results of the two eval runs (G5, G6) and finish this report | Me | When the runs end |
-| Merge `phase-2` into `main` | You decide | After the report is finished |
+| Merge `phase-2` into `main` and push | Done at your word, after the report | |
 | Payment method on the WhatsApp account | You | Before Phase 4 |
 
 ## 7. Findings for later phases
 
-To be written when the eval runs end. Already known:
-- Gemini's free daily limit belongs to the Google Cloud project: a new key in the same project gives no new calls.
-- Gemini often answers "503 high demand" for a while (seen again on 9 December); the retry of Phase 2 covers replies, and the evals resume.
-- In one memory scenario the bot asked a clarifying question instead of bringing up the user's plan (a model choice, not a code bug).
+- **Recall misses (2 of 31):** (1) `mem-hinglish-job-plan`: the user said they plan to learn automation; in a later session the bot asked a clarifying question instead of bringing the plan up (CONV-11 makes it ask when a message is open). The fact was stored. (2) `mem-moved-city`: the facts were right ("Lives in Surat", "Works as a teacher at a school in Surat"; the old city Rajkot is gone), but to "what is there to do in my city this weekend?" the bot answered with the Tapi riverfront without naming Surat. It used the memory correctly; the check wanted the word. Neither is a code fault; both are things to watch in Phase 3, where answers get longer and use tools.
+- **Gemini's free daily limit belongs to the Google Cloud project.** A new key in the same project gives no new calls; one from another project does, at once, since the limiter stopped counting (section 5).
+- **The limiter no longer keeps part of the day for chat.** A long eval run can use the day before the users do. Run the gate evals when no one is chatting, or put a daily share back if Phase 3 makes chat calls more costly.
+- **Gemini answers "503 high demand" in bursts** (again on 9 December, also on the close of a session). The retry of Phase 2 and the waits of the close cover it; no user message was lost.
+- **A close that times out is tried again** (seen once in the memory evals, then fine). The three tries with waits of 2 and 10 minutes handle it.
+- **A fact that is a name in another script, for example a Hindi dish, was rejected by a check of mine until the phone test found it.** Checks on what the model writes need a test with real model answers in every script, not only with answers I invent; the memory evals now cover Gujarati and Hindi names, but not yet a Hindi or Gujarati dish or hobby.
+- **The PC pausing delays timers:** the waits of two background eval runs did not end at the planned time after a pause, and were started by hand. For a gate, start the runs by hand.
 
 ## 8. Phase 3 readiness
 
-Phase 3 can start once the eval results are in and you say "proceed". It begins with its detailed plan, `docs/phase_plans/phase_3.md`, which comes to you for approval before any code is written.
+Phase 3 can start when you say "proceed"; every item of the gate is passed. It begins with its detailed plan, `docs/phase_plans/phase_3.md`, which comes to you for approval before any code is written.
