@@ -11,6 +11,8 @@ were used, that no reply claims an action that did not happen, the script of the
 replies and what was stored. Every model call is counted as an eval call in the main
 database (DATABASE_URL). A scenario takes about 2 to 4 calls. Results are saved after
 every scenario; if the provider's daily limit runs out, continue later with --resume.
+--cache answers a request seen before from evals/cache (a rerun of unchanged code;
+the date in the prompt changes daily, so it helps only on the same day).
 """
 
 import argparse
@@ -59,7 +61,7 @@ async def run(args: argparse.Namespace, settings: Settings, out_dir: Path) -> bo
         for scenario in pending:
             try:
                 result = await run_agent_scenario(
-                    settings.TEST_DATABASE_URL, settings, limiter, scenario
+                    settings.TEST_DATABASE_URL, settings, limiter, scenario, cache=args.cache
                 )
             except DayUsedUp:
                 print("The provider says today's model calls are used up.", flush=True)
@@ -82,6 +84,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the agent evals with the real model.")
     parser.add_argument("--scenario", nargs="+", default=[], help="scenario ids to run")
     parser.add_argument("--resume", type=Path, help="results folder of an unfinished run")
+    parser.add_argument("--cache", action="store_true", help="reuse saved answers (evals/cache)")
     args = parser.parse_args()
     if args.resume and not (args.resume / "results.json").is_file():
         parser.error(f"no results.json in {args.resume}")

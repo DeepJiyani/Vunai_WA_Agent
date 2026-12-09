@@ -4,11 +4,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from app.bot.chat_session import ChatSession, create_session
+import asyncpg
+
+from app.agent.registry import Registry
+from app.bot.chat_session import ChatSession, SessionTools, create_session
+from app.db.repos import users
 from app.integrations.llm_limiter import LimitedClient, LlmLimiter
 from app.integrations.throttle import DailyQuotaExhausted, RateLimiter, call_with_retry
 from evals.checks import CheckResult, TurnContext, has_emoji, run_checks
 from evals.judge import JudgeVerdict, judge_transcript
+from evals.reply_cache import CachedClient
 from evals.scenarios import Scenario
 
 JUDGE_MAX_TOKENS = 2048
@@ -96,13 +101,33 @@ async def run_scenario(
     return run
 
 
+@dataclass(frozen=True)
+class EvalTools:
+    """The tools for eval sessions, on a throwaway schema: one user per scenario."""
+
+    pool: asyncpg.Pool
+    registry: Registry
+
+    async def for_scenario(self, number: int) -> SessionTools:
+        async with self.pool.acquire() as conn:
+            user = await users.invite(conn, phone=f"9198{number:08d}")
+        return SessionTools(self.registry, self.pool, user.id)
+
+
 def _eval_session(
-    provider: str, model: str | None, shared: LlmLimiter | None, **kwargs: Any
+    provider: str,
+    model: str | None,
+    shared: LlmLimiter | None,
+    cache: bool = False,
+    **kwargs: Any,
 ) -> ChatSession:
-    """A session whose calls, with ``shared``, go through the shared limiter as evals."""
+    """A session whose calls, with ``shared``, go through the shared limiter as evals,
+    and with ``cache`` are answered from the reply cache when they were seen before."""
     session = create_session(provider, model, **kwargs)
     if shared:
         session.client = LimitedClient(session.client, shared, purpose="eval")
+    if cache:
+        session.client = CachedClient(session.client)
     return session
 
 
@@ -113,17 +138,22 @@ async def run_provider(
     limiter: RateLimiter | None = None,
     on_run: Callable[[ScenarioRun], None] | None = None,
     shared: LlmLimiter | None = None,
+    tools: EvalTools | None = None,
+    cache: bool = False,
 ) -> bool:
     """Run ``scenarios`` one after another, reporting each finished run to ``on_run``.
 
     With ``shared``, every call also takes a slot from the shared limiter, which keeps
-    calls a minute free for the chat.
+    calls a minute free for the chat. With ``tools``, every reply goes through the agent
+    loop with the tools declared, as users get it.
 
     Returns:
         False if the daily quota ran out before every scenario was played.
     """
-    for scenario in scenarios:
-        session = _eval_session(provider, model, shared, clock=lambda now=scenario.now: now)
+    for number, scenario in enumerate(scenarios, start=1):
+        session = _eval_session(provider, model, shared, cache, clock=lambda now=scenario.now: now)
+        if tools is not None:
+            session.tools = await tools.for_scenario(number)
         try:
             run = await run_scenario(session, scenario, limiter)
         except DailyQuotaExhausted as exc:

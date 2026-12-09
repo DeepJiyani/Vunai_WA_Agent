@@ -5,6 +5,11 @@ Usage:
     python -m scripts.chat_cli --model gemini-3.6-flash
     python -m scripts.chat_cli --provider claude                 # needs ANTHROPIC_API_KEY
     python -m scripts.chat_cli --provider openai                 # needs OPENAI_API_KEY
+    python -m scripts.chat_cli --agent                           # Gemini with the tools
+
+With --agent every message goes through the agent loop, as on WhatsApp: the model may
+use the tools (remember, forget, ...), on a throwaway schema of the test database that
+is dropped when the chat ends. The tool calls of each reply are shown under it.
 
 Commands inside the chat:
     /new              start a new chat (also re-reads the prompt files)
@@ -23,10 +28,17 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from app.bot.chat_session import create_session
+from app.agent.tools import default_registry
+from app.bot.chat_session import SessionTools, create_session
 from app.bot.prompt_loader import SUPPORTED_PROVIDERS, PromptConfigError
 from app.bot.turn_hint import build_turn_hint
+from app.core.config import get_settings
 from app.core.exceptions import AppException, ProviderNotConfiguredError
+from app.db.pool import create_pool
+from app.db.repos import users
+from app.memory.embedder import Embedder
+from app.services.ai_service import AIService
+from evals.memory_runner import EvalLimiter, throwaway_schema
 from scripts._console import use_utf8_console
 
 CHATS_DIR = Path(__file__).resolve().parent.parent / "evals" / "results" / "chats"
@@ -41,18 +53,22 @@ API_KEY_NAMES = {
 class TerminalChat:
     """State and commands of one interactive terminal chat."""
 
-    def __init__(self, provider: str, model: str | None) -> None:
+    def __init__(self, provider: str, model: str | None, tools: SessionTools | None = None) -> None:
         self.provider = provider
         self.model = model  # None = use the model in the provider's settings.toml
+        self.tools = tools
         self.session = create_session(provider, model)
+        self.session.tools = tools
 
     def describe(self) -> str:
         bundle = self.session.bundle
-        return f"{bundle.provider} · {bundle.settings.model} · prompt {bundle.version}"
+        tools = " · with tools" if self.tools else ""
+        return f"{bundle.provider} · {bundle.settings.model} · prompt {bundle.version}{tools}"
 
     def start_new(self, provider: str, model: str | None) -> None:
         """Replace the session; the current one is kept if the new one can't be built."""
         self.session = create_session(provider, model)
+        self.session.tools = self.tools if provider == "gemini" else None
         self.provider, self.model = provider, model
         print(f"(new chat: {self.describe()})\n")
 
@@ -87,6 +103,8 @@ class TerminalChat:
         reply = await self.session.send(text)
         usage = reply.result.usage or {}
         print(f"bot> {reply.text}")
+        if self.session.tools is not None:
+            print(f"     [tools: {', '.join(self.session.last_calls) or 'none'}]")
         print(f"     [{reply.latency_ms / 1000:.1f}s · {usage.get('total_tokens', '?')} tokens]\n")
 
 
@@ -121,17 +139,44 @@ async def run(chat: TerminalChat) -> None:
             print(f"(error: {explain(exc)})\n")
 
 
+async def run_with_tools(provider: str, model: str | None) -> None:
+    """The chat with the tools, on a throwaway schema dropped at the end."""
+    settings = get_settings()
+    if not settings.DATABASE_URL or not settings.TEST_DATABASE_URL:
+        sys.exit("error: --agent needs DATABASE_URL and TEST_DATABASE_URL (scripts.init_env).")
+    main_pool = await create_pool(settings.DATABASE_URL, app_name="wa_agent_chat_cli", max_size=2)
+    try:
+        limiter = EvalLimiter(main_pool, settings.LLM_LIMITS)
+        async with throwaway_schema(settings.TEST_DATABASE_URL) as (pool, _):
+            async with pool.acquire() as conn:
+                user = await users.invite(conn, phone="919800000001")
+            client = AIService(settings).get_provider_client("gemini")
+            embedder = Embedder(
+                client, limiter, settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS
+            )
+            tools = SessionTools(default_registry(embedder), pool, user.id)
+            await run(TerminalChat(provider, model, tools))
+    finally:
+        await main_pool.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chat with the bot in the terminal.")
     parser.add_argument("--provider", choices=SUPPORTED_PROVIDERS, default="gemini")
     parser.add_argument("--model", help="override the model from settings.toml")
+    parser.add_argument("--agent", action="store_true", help="Gemini with the agent's tools")
     args = parser.parse_args()
+    if args.agent and args.provider != "gemini":
+        parser.error("--agent works with Gemini only")
 
     use_utf8_console()
     # Errors are shown in the chat itself, so hide the client libraries' log lines.
     logging.getLogger("integrations").setLevel(logging.CRITICAL + 1)
     try:
-        asyncio.run(run(TerminalChat(args.provider, args.model)))
+        if args.agent:
+            asyncio.run(run_with_tools(args.provider, args.model))
+        else:
+            asyncio.run(run(TerminalChat(args.provider, args.model)))
     except (AppException, PromptConfigError) as exc:
         sys.exit(f"error: {explain(exc)}")
     except KeyboardInterrupt:

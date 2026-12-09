@@ -23,6 +23,7 @@ htmlcov/
 
 # Prompt eval outputs (regenerated on every run)
 evals/results/
+evals/cache/
 
 # Local runtime data, logs and database backups
 data/

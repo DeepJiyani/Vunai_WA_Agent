@@ -1,19 +1,45 @@
-"""In-memory multi-turn conversation with one provider (used by the CLI and evals)."""
+"""In-memory multi-turn conversation with one provider (used by the CLI and evals).
 
-from collections.abc import Callable
+With ``tools``, every message goes through the agent loop as in the worker: the model
+may use the tools, on a database of the session's own (a throwaway schema of the test
+database), and the journal is kept in memory.
+"""
+
+import dataclasses
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from app.bot.prompt_loader import IST, PromptBundle, load_prompt
+import asyncpg
+
+from app.agent.journal import MemoryJournal
+from app.agent.loop import AgentLoop, Limits
+from app.agent.registry import Registry, ToolScope
+from app.bot.prompt_loader import IST, PromptBundle, format_now, load_prompt
 from app.bot.refusal import DECLINED_PLACEHOLDER, decline_hint
 from app.bot.reply import BotReply, ReplyFailure, generate_reply
 from app.bot.turn_hint import build_turn_hint
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ProviderNotConfiguredError
-from app.integrations.base import BaseAIClient, ChatMessage, SystemPrompt
+from app.integrations.base import BaseAIClient, ChatMessage, SystemPrompt, Turn
+from app.messaging.fallbacks import language_for
 from app.services.ai_service import AIService
 
 Clock = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class SessionTools:
+    """The tools a session may use, for one user of a database of its own."""
+
+    registry: Registry
+    pool: asyncpg.Pool
+    user_id: int
+    timezone: str = "Asia/Kolkata"
+    limits: Limits = Limits()
+
 
 _IS_CONFIGURED: dict[str, Callable[[Settings], bool]] = {
     "claude": lambda s: s.is_anthropic_configured,
@@ -34,6 +60,8 @@ class ChatSession:
     bundle: PromptBundle
     clock: Clock = system_clock
     history: list[ChatMessage] = field(default_factory=list)
+    tools: SessionTools | None = None
+    last_calls: list[str] = field(default_factory=list)  # "name: status" of the last reply
 
     def reset(self) -> None:
         self.history.clear()
@@ -68,13 +96,63 @@ class ChatSession:
         return reply
 
     async def _reply(self, user_turn: ChatMessage, hint: str) -> BotReply:
-        return await generate_reply(
-            self.client,
-            self.bundle,
-            [*self.history, user_turn],
-            now=self.clock(),
-            turn_hint=hint,
+        if self.tools is None:
+            return await generate_reply(
+                self.client,
+                self.bundle,
+                [*self.history, user_turn],
+                now=self.clock(),
+                turn_hint=hint,
+            )
+        return await self._agent_reply(self.tools, user_turn, hint)
+
+    async def _agent_reply(
+        self, tools: SessionTools, user_turn: ChatMessage, hint: str
+    ) -> BotReply:
+        """The reply through the agent loop: the last model answer, with the run's text."""
+        now = self.clock()
+        history = [*self.history, user_turn]
+        specs = tools.registry.specs() or None
+        answers: list[BotReply] = []
+
+        async def step(turns: Sequence[Turn], note: str | None) -> BotReply:
+            reply = await generate_reply(
+                self.client,
+                self.bundle,
+                [*history, *turns],
+                now=now,
+                turn_hint="\n\n".join(part for part in (hint, note) if part),
+                tools=specs,
+                tool_choice="none" if note else "auto",
+            )
+            answers.append(reply)
+            return reply
+
+        journal = MemoryJournal(tools.pool)
+        loop = AgentLoop(
+            model=step,
+            registry=tools.registry,
+            journal=journal,
+            scope=ToolScope(
+                pool=tools.pool,
+                user_id=tools.user_id,
+                session_id=None,
+                now=now.astimezone(ZoneInfo(tools.timezone)),
+                timezone=tools.timezone,
+            ),
+            language=language_for(None, user_turn.content),
+            limits=tools.limits,
+            known_text="\n".join([format_now(now), *(m.content for m in history)]),
         )
+        started = time.perf_counter()
+        result = await loop.run()
+        self.last_calls = [
+            f"{call.call.name}: {call.status}"
+            for step_ in journal.state.steps
+            for call in step_.calls
+        ]
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        return dataclasses.replace(answers[-1], text=result.text, latency_ms=latency_ms)
 
 
 def create_session(

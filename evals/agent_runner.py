@@ -13,9 +13,11 @@ journal says which tools were asked for and which were done. The checks:
 
 import dataclasses
 from dataclasses import dataclass, field
+from datetime import datetime, time
 from typing import Literal
 
 from app.agent.tools import default_registry
+from app.bot.prompt_loader import IST
 from app.core.config import Settings
 from app.db.repos import memories, users
 from app.integrations.llm_limiter import LlmLimiter
@@ -33,6 +35,7 @@ from evals.memory_runner import (
     throwaway_schema,
 )
 from evals.memory_scenarios import first_mentioned, mentions, plain
+from evals.reply_cache import CachedClient
 
 USER = "a"
 CheckKind = Literal["tool", "claim", "reply", "script", "stored"]
@@ -259,7 +262,12 @@ class AgentPlay(SchemaPlay):
 
 
 async def run_agent_scenario(
-    dsn: str, settings: Settings, limiter: LlmLimiter, scenario: AgentScenario
+    dsn: str,
+    settings: Settings,
+    limiter: LlmLimiter,
+    scenario: AgentScenario,
+    *,
+    cache: bool = False,
 ) -> AgentResult:
     """Play ``scenario`` in a throwaway schema of the test database ``dsn``.
 
@@ -267,13 +275,22 @@ async def run_agent_scenario(
         DayUsedUp: no eval calls are left today.
     """
     async with throwaway_schema(dsn) as (pool, schema):
-        deps = eval_deps(turn_deps(settings, pool, NoWhatsApp()), limiter)
+        deps = eval_deps(turn_deps(settings, pool, NoWhatsApp()), limiter, cache=cache)
         return await AgentPlay(deps, schema, scenario).run()
 
 
-def eval_deps(deps: TurnDeps, limiter: LlmLimiter) -> TurnDeps:
-    """``deps`` with every model call, embeddings and tools included, counted by ``limiter``."""
-    embedder = dataclasses.replace(deps.embedder, limiter=limiter)
-    return dataclasses.replace(
-        deps, limiter=limiter, embedder=embedder, registry=default_registry(embedder)
+def eval_deps(deps: TurnDeps, limiter: LlmLimiter, *, cache: bool = False) -> TurnDeps:
+    """``deps`` with every model call, embeddings and tools included, counted by ``limiter``.
+
+    With ``cache``, a request seen before is answered from the reply cache, and the
+    clock the prompt shows stands at noon of the day, so that requests repeat.
+    """
+    model = CachedClient(deps.model) if cache else deps.model
+    embedder = dataclasses.replace(deps.embedder, client=model, limiter=limiter)
+    deps = dataclasses.replace(
+        deps, model=model, limiter=limiter, embedder=embedder, registry=default_registry(embedder)
     )
+    if cache:
+        noon = datetime.combine(datetime.now(IST).date(), time(12, 0), tzinfo=IST)
+        deps = dataclasses.replace(deps, now=lambda: noon)
+    return deps

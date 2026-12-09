@@ -12,6 +12,11 @@ Calls are paced to --rpm (free-tier limits). When DATABASE_URL is set, every cal
 also goes through the shared limiter as an "eval" call and leaves 2 calls a minute
 free for the chat. Results are saved after every conversation; if the provider's
 daily quota runs out, continue later with --resume.
+
+Gemini replies go through the agent loop with the tools declared, as users get them
+(Phase 3); the memory tools work on a throwaway schema of the test database, one
+user per conversation. --no-tools plays the conversations without tools.
+--cache answers a request seen before from evals/cache, for a rerun of unchanged code.
 """
 
 import argparse
@@ -24,6 +29,7 @@ from pathlib import Path
 
 import asyncpg
 
+from app.agent.tools import default_registry
 from app.bot.prompt_loader import SUPPORTED_PROVIDERS, load_prompt
 from app.core.config import get_settings
 from app.core.exceptions import AppException
@@ -31,8 +37,11 @@ from app.db.migrate import MigrationError, assert_schema_current
 from app.db.pool import create_pool
 from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.throttle import RateLimiter
+from app.memory.embedder import Embedder
+from app.services.ai_service import AIService
+from evals.memory_runner import EvalLimiter, drop_leftover_schemas, throwaway_schema
 from evals.report import load_results, write_results
-from evals.runner import ScenarioRun, judge_label, judge_runs, run_provider
+from evals.runner import EvalTools, ScenarioRun, judge_label, judge_runs, run_provider
 from evals.scenarios import Scenario, load_scenarios
 from scripts._console import use_utf8_console
 
@@ -59,7 +68,11 @@ def _is_done(run: ScenarioRun | None, model: str, prompt_version: str) -> bool:
 
 @contextlib.asynccontextmanager
 async def _shared_limiter() -> AsyncGenerator[LlmLimiter | None]:
-    """The shared limiter when DATABASE_URL is set, else None (only --rpm paces calls)."""
+    """The shared limiter when DATABASE_URL is set, else None (only --rpm paces calls).
+
+    Every call counts as an eval call of no user: the users of the tools live in a
+    throwaway schema, and their IDs mean nothing in the main database.
+    """
     settings = get_settings()
     if not settings.DATABASE_URL:
         print("DATABASE_URL is not set: calls are paced by --rpm only.", flush=True)
@@ -77,19 +90,42 @@ async def _shared_limiter() -> AsyncGenerator[LlmLimiter | None]:
         sys.exit(f"error: {exc}")
     print("Calls go through the shared limiter as eval calls.", flush=True)
     try:
-        yield LlmLimiter(pool, settings.LLM_LIMITS)
+        yield EvalLimiter(pool, settings.LLM_LIMITS)
     finally:
         await pool.close()
 
 
+@contextlib.asynccontextmanager
+async def _tools(
+    args: argparse.Namespace, shared: LlmLimiter | None
+) -> AsyncGenerator[EvalTools | None]:
+    """The tools on a throwaway schema, for Gemini runs without --no-tools."""
+    settings = get_settings()
+    if args.no_tools or args.providers != ["gemini"]:
+        yield None
+        return
+    if shared is None or not settings.TEST_DATABASE_URL:
+        sys.exit("error: the tools need DATABASE_URL and TEST_DATABASE_URL (or use --no-tools).")
+    await drop_leftover_schemas(settings.TEST_DATABASE_URL)
+    async with throwaway_schema(settings.TEST_DATABASE_URL) as (pool, _):
+        client = AIService(settings).get_provider_client("gemini")
+        embedder = Embedder(client, shared, settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS)
+        print("Replies go through the agent loop with the tools declared.", flush=True)
+        yield EvalTools(pool, default_registry(embedder))
+
+
 async def _run(args: argparse.Namespace, scenarios: list[Scenario], out_dir: Path) -> bool:
     """Play pending scenarios, then judge. Returns False if a daily quota ran out."""
-    async with _shared_limiter() as shared:
-        return await _run_with(args, scenarios, out_dir, shared)
+    async with _shared_limiter() as shared, _tools(args, shared) as tools:
+        return await _run_with(args, scenarios, out_dir, shared, tools)
 
 
 async def _run_with(
-    args: argparse.Namespace, scenarios: list[Scenario], out_dir: Path, shared: LlmLimiter | None
+    args: argparse.Namespace,
+    scenarios: list[Scenario],
+    out_dir: Path,
+    shared: LlmLimiter | None,
+    tools: EvalTools | None = None,
 ) -> bool:
     label = judge_label(args.judge, args.judge_model) if args.judge else None
     # Keyed so that a re-run of a scenario replaces its earlier, incomplete result.
@@ -112,7 +148,9 @@ async def _run_with(
         ]
         print(f"Running {len(pending)} of {len(scenarios)} scenarios on {provider}...", flush=True)
         limiter = RateLimiter(args.rpm)
-        finished &= await run_provider(provider, pending, args.model, limiter, record, shared)
+        finished &= await run_provider(
+            provider, pending, args.model, limiter, record, shared, tools, args.cache
+        )
 
     if args.judge:
         print(f"Judging with {label}...", flush=True)
@@ -138,6 +176,8 @@ def main() -> None:
         "--rpm", type=float, default=DEFAULT_RPM, help="max calls per minute (0 = unlimited)"
     )
     parser.add_argument("--resume", type=Path, help="results folder of an unfinished run")
+    parser.add_argument("--no-tools", action="store_true", help="play without the agent's tools")
+    parser.add_argument("--cache", action="store_true", help="reuse saved answers (evals/cache)")
     args = parser.parse_args()
 
     if args.model and len(args.providers) != 1:
