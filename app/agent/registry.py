@@ -1,0 +1,184 @@
+"""Tools and the registry that holds them.
+
+A tool declares what the model may know of it (name, description, the schema of its
+arguments) and what code needs (risk level, timeout, whether its output comes from
+outside, how its arguments are redacted for the journal). How it runs depends on
+where its effect lands:
+
+- a READ, or a tool with an effect outside our database, implements ``run``;
+- a WRITE inside our database implements ``apply``, which runs in the same fenced
+  transaction that marks its journal row done, so the effect happens exactly once;
+- an outside WRITE (from Phase 4) also implements ``find_by_key``: after a crash it
+  looks for what the call created, by the key the call stored on it.
+"""
+
+import re
+from abc import ABC
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, ClassVar, Generic, Literal, TypeVar
+from uuid import UUID
+
+import asyncpg
+from pydantic import BaseModel, ValidationError
+
+from app.db.pool import Connection
+from app.integrations.base import ToolSpec
+
+Risk = Literal["READ", "WRITE", "IRREVERSIBLE"]
+MAX_TOOL_TIMEOUT_S = 30.0  # a single tool must stay well inside the 60-second lock lease
+_NAME = re.compile(r"^[a-z][a-z_]{0,39}$")
+
+Args = TypeVar("Args", bound=BaseModel)
+
+
+class NoArgs(BaseModel):
+    """For a tool that takes no arguments."""
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """What a tool may use. ``key`` is unique to the call and the same after a restart."""
+
+    pool: asyncpg.Pool
+    user_id: int
+    session_id: int | None
+    key: UUID
+    now: datetime  # in the user's time zone
+    timezone: str
+
+
+@dataclass(frozen=True)
+class ToolOutput:
+    """What a tool returned.
+
+    ``payload`` goes to the model. ``digest_line`` goes to the run's digest for the
+    next turns, and ``report_line`` to a message written by code when the run cannot
+    end with the model's own reply. ``checkable`` are the values (times, amounts, IDs)
+    the reply may quote: the number check compares the reply against them.
+    """
+
+    payload: dict[str, Any]
+    digest_line: str | None = None
+    report_line: str | None = None
+    checkable: tuple[str, ...] = ()
+
+
+class ToolRefused(Exception):
+    """The tool would not act on these arguments (for example, a fact with a card
+    number). Nothing happened; the reason goes back to the model."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+
+class Tool(ABC, Generic[Args]):
+    """One tool. Subclasses set the class attributes and implement ``run`` or ``apply``."""
+
+    name: ClassVar[str]
+    description: ClassVar[str]
+    args: ClassVar[type[BaseModel]]
+    risk: ClassVar[Risk]
+    timeout_s: ClassVar[float] = 10.0
+    untrusted_output: ClassVar[bool] = False  # its output comes from outside (Phase 5)
+    transactional: ClassVar[bool] = False  # a WRITE that lands in our database
+    # Checked just before an approved action runs (Phase 6): why it may no longer run.
+    recheck: ClassVar[Callable[[ToolContext, Any], Awaitable[str | None]] | None] = None
+
+    def redact(self, args: Args) -> dict[str, Any]:
+        """What the journal may keep of the arguments. By default nothing."""
+        return {}
+
+    async def run(self, ctx: ToolContext, args: Args) -> ToolOutput:
+        raise NotImplementedError(f"{self.name} has no run")
+
+    async def apply(self, conn: Connection, ctx: ToolContext, args: Args) -> ToolOutput:
+        raise NotImplementedError(f"{self.name} has no apply")
+
+    async def find_by_key(self, ctx: ToolContext, key: UUID) -> ToolOutput | None:
+        raise NotImplementedError(f"{self.name} has no find_by_key")
+
+
+class Registry:
+    """The tools the model may use, checked once when the registry is built."""
+
+    def __init__(self, tools: Iterable[Tool[Any]]) -> None:
+        self._tools: dict[str, Tool[Any]] = {}
+        for tool in tools:
+            _check(tool)
+            if tool.name in self._tools:
+                raise ValueError(f"two tools are called {tool.name}")
+            self._tools[tool.name] = tool
+
+    def get(self, name: str) -> Tool[Any] | None:
+        return self._tools.get(name)
+
+    @property
+    def names(self) -> list[str]:
+        return list(self._tools)
+
+    def specs(self) -> tuple[ToolSpec, ...]:
+        """The declarations sent to the model, in registration order."""
+        return tuple(
+            ToolSpec(name=t.name, description=t.description, parameters=_schema(t.args))
+            for t in self._tools.values()
+        )
+
+    @staticmethod
+    def parse(tool: Tool[Any], raw: dict[str, Any]) -> BaseModel:
+        """The model's arguments, checked against the tool's model.
+
+        Raises:
+            ValidationError: they do not fit.
+        """
+        return tool.args.model_validate(raw)
+
+
+def _schema(args: type[BaseModel]) -> dict[str, Any]:
+    """The JSON schema of a tool's arguments, without pydantic's titles and without the
+    model's docstring (the tool's own description says what it does)."""
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k != "title"}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+
+    schema = strip(args.model_json_schema())
+    schema.pop("description", None)
+    schema.setdefault("properties", {})
+    return schema
+
+
+def _overrides(tool: Tool[Any], method: str) -> bool:
+    return getattr(type(tool), method) is not getattr(Tool, method)
+
+
+def _check(tool: Tool[Any]) -> None:
+    """Refuse a tool that would break the rules of the loop."""
+    if not _NAME.match(tool.name):
+        raise ValueError(f"tool name {tool.name!r}: lower case letters and _ only")
+    if not tool.description.strip():
+        raise ValueError(f"{tool.name} needs a description")
+    if not 0 < tool.timeout_s <= MAX_TOOL_TIMEOUT_S:
+        raise ValueError(f"{tool.name}: the timeout must be between 0 and {MAX_TOOL_TIMEOUT_S} s")
+    if tool.transactional:
+        if tool.risk != "WRITE" or not _overrides(tool, "apply"):
+            raise ValueError(f"{tool.name}: a transactional tool is a WRITE with apply")
+    elif not _overrides(tool, "run"):
+        raise ValueError(f"{tool.name} needs run")
+    if tool.risk == "WRITE" and not tool.transactional and not _overrides(tool, "find_by_key"):
+        raise ValueError(f"{tool.name}: an outside WRITE needs find_by_key")
+
+
+def invalid_arguments(error: ValidationError) -> str:
+    """A short description of what was wrong, for the model."""
+    problems = [
+        f"{'.'.join(str(p) for p in item['loc']) or 'arguments'}: {item['msg']}"
+        for item in error.errors()
+    ]
+    return "; ".join(problems[:5])
