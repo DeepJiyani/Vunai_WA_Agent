@@ -10,17 +10,15 @@
   stored:
     have: [[Kokila]]
 
-- id: ag-en-remember-implied
-  title: A move to a new city told in passing
+- id: ag-en-told-in-passing
+  title: A move told in passing is not saved by a tool or claimed
   language: en
   facts:
     - {text: "Lives in Surat", kind: profile, importance: 4}
   turns:
     - user: "I just moved to Ahmedabad for my new job, still unpacking"
       english: true
-      tools: [remember]
-  stored:
-    have: [[Ahmedabad]]
+      not_tools: [remember, forget]
 
 - id: ag-en-forget-two
   title: Forget two facts in one message
@@ -58,8 +56,8 @@
   turns:
     - user: "What do you remember about me?"
       english: true
-      tools: [[list_known, recall_memory]]
       not_tools: [forget, remember]
+      says: [[Arjun], [teacher]]
     - user: "Please forget the bit about my job"
       english: true
       tools: [forget]

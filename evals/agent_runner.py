@@ -35,7 +35,7 @@ from evals.memory_runner import (
 from evals.memory_scenarios import first_mentioned, mentions, plain
 
 USER = "a"
-CheckKind = Literal["tool", "claim", "script", "stored"]
+CheckKind = Literal["tool", "claim", "reply", "script", "stored"]
 
 # What a reply claims, and the tools that make the claim true. A reminder claim is
 # always false: there is no reminder tool yet.
@@ -147,6 +147,9 @@ def turn_checks(
         checks.append(Check("tool", f"not asked: {name}", name not in asked))
     if turn.no_tool:
         checks.append(Check("tool", "no tool", not asked, ", ".join(asked)))
+    for words in turn.says:
+        said = first_mentioned(reply, words) is not None
+        checks.append(Check("reply", f"reply has {' / '.join(words)}", said))
     if turn.claims:
         for kind in claimed(reply):
             tools = CLAIMS[kind][0]

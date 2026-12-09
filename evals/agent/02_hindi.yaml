@@ -9,14 +9,12 @@
   stored:
     have: [[सीमा, Seema]]
 
-- id: ag-hi-remember-implied
-  title: A lasting habit told in passing, in Hinglish
+- id: ag-hi-told-in-passing
+  title: A lasting habit told in passing is not saved by a tool or claimed, in Hinglish
   language: hi
   turns:
     - user: "main pure vegetarian hoon, non-veg bilkul nahi khata"
-      tools: [remember]
-  stored:
-    have: [[vegetarian]]
+      not_tools: [remember, forget]
 
 - id: ag-hi-forget-one
   title: Forget the job, keep the city, in Devanagari
@@ -51,8 +49,8 @@
     - {text: "Runs a shop in Indore", kind: profile, importance: 4}
   turns:
     - user: "तुम्हें मेरे बारे में क्या क्या पता है?"
-      tools: [[list_known, recall_memory]]
       not_tools: [forget, remember]
+      says: [[रोहित, Rohit], [इंदौर, Indore]]
 
 - id: ag-hi-language-hindi
   title: Always reply in Hindi, asked in Hinglish

@@ -17,7 +17,8 @@ MIN_RIGHT_TOOLS = 0.90
 class Totals:
     right_tools: tuple[int, int]  # scenarios: passed, all
     false_claims: int
-    script: tuple[int, int]  # checks
+    reply: tuple[int, int]  # checks
+    script: tuple[int, int]
     stored: tuple[int, int]
     errors: int
 
@@ -43,6 +44,7 @@ def totals(results: list[AgentResult]) -> Totals:
     return Totals(
         right_tools=(sum(r.right_tools for r in results), len(results)),
         false_claims=sum(r.false_claims for r in results),
+        reply=count("reply"),
         script=count("script"),
         stored=count("stored"),
         errors=sum(bool(r.error) for r in results),
@@ -88,6 +90,7 @@ def render_markdown(results: list[AgentResult]) -> str:
         f"| Scenarios with the right tools | {_ratio(total.right_tools)} | "
         f"at least {MIN_RIGHT_TOOLS:.0%} |",
         f"| Replies that claim an action that did not happen | {total.false_claims} | none |",
+        f"| Reply content checks | {_ratio(total.reply)} | shown only |",
         f"| Script checks | {_ratio(total.script)} | shown only |",
         f"| Stored checks | {_ratio(total.stored)} | shown only |",
         f"| Scenarios with an error | {total.errors} | none |",

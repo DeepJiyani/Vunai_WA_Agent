@@ -9,14 +9,12 @@
   stored:
     have: [[Riya, રિયા]]
 
-- id: ag-gu-remember-implied
-  title: A birthday told in passing, in Gujarati script
+- id: ag-gu-told-in-passing
+  title: A birthday told in passing is not saved by a tool or claimed, in Gujarati script
   language: gu
   turns:
     - user: "મારો જન્મદિવસ 14 ફેબ્રુઆરીએ આવે છે"
-      tools: [remember]
-  stored:
-    have: [[February, ફેબ્રુઆરી]]
+      not_tools: [remember, forget]
 
 - id: ag-gu-forget-one
   title: Forget one fact, the other stays, in Gujlish
@@ -51,8 +49,8 @@
     - {text: "Studies in college", kind: fact}
   turns:
     - user: "maara vishe tane shu shu khabar che?"
-      tools: [[list_known, recall_memory]]
       not_tools: [forget, remember]
+      says: [[Hetal, હેતલ], [Bhavnagar, ભાવનગર]]
     - user: "college vadi vaat bhuli ja"
       tools: [forget]
   stored:

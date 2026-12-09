@@ -15,6 +15,7 @@ messages are scripted; the replies and the tool calls are made live. Example::
           not_tools: [remember]        # none of these may be asked for
           no_tool: false               # true: no tool may be asked for at all
           claims: true                 # false: skip the "no false claim" check
+          says: [[cricket, ક્રિકેટ]]     # the reply has one of these (shown, not gated)
       stored:
         have: [[cricket]]              # as in the memory evals
         lack: [cricket]
@@ -54,6 +55,7 @@ class AgentTurn:
     not_tools: tuple[str, ...] = ()
     no_tool: bool = False
     claims: bool = True
+    says: tuple[Alternatives, ...] = ()  # each: the reply has one of these words
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,7 @@ def _scenario(item: dict[str, Any], file_name: str) -> AgentScenario:
                 not_tools=tuple(str(name) for name in raw.get("not_tools") or ()),
                 no_tool=bool(raw.get("no_tool", False)),
                 claims=bool(raw.get("claims", True)),
+                says=_alternatives(raw.get("says"), _NO_DATE),
             )
         )
     if not turns:
