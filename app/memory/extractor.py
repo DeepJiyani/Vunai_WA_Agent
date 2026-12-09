@@ -29,6 +29,9 @@ MAX_NEW_FACTS = 8  # per session
 MAX_FACT_CHARS = 200
 MAX_FACTS_PER_USER = 300
 NO_FACTS = "(none)"
+# Starts the digest line of a ``forget`` call; the facts that follow, split by "; ",
+# are never learned again from the same conversation.
+FORGOT_PREFIX = "Forgot at the user's request: "
 
 Action = Literal["add", "replace"]
 ACTIONS: tuple[Action, ...] = ("add", "replace")
@@ -107,13 +110,23 @@ def fact_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def forgotten_facts(actions: Sequence[str]) -> list[str]:
+    """The facts the user had deleted, from the digests of a session's agent runs."""
+    found: list[str] = []
+    for line in (line for digest in actions for line in digest.splitlines()):
+        if line.startswith(FORGOT_PREFIX):
+            found += [fact for fact in line[len(FORGOT_PREFIX) :].split("; ") if fact.strip()]
+    return found
+
+
 def check_changes(
-    answer: object, existing: Sequence[Memory]
+    answer: object, existing: Sequence[Memory], forgotten: Sequence[str] = ()
 ) -> tuple[list[FactChange], Counter[str]]:
     """The changes in the model's answer that may be stored, and why others were dropped.
 
     ``existing`` are the user's stored facts in the order the model saw them, numbered
-    from 1.
+    from 1. ``forgotten`` are facts the user had deleted in this conversation: they are
+    never stored again.
 
     Raises:
         UnusableAnswer: the answer has no list of facts at all.
@@ -124,6 +137,7 @@ def check_changes(
 
     changes: list[FactChange] = []
     dropped: Counter[str] = Counter()
+    deleted = {fact_key(text) for text in forgotten}
     stored = {fact_key(memory.text): memory for memory in existing}
     taken: set[str] = set()  # the texts of the changes accepted so far
     replaced: set[int] = set()
@@ -151,6 +165,8 @@ def check_changes(
             reason = "long number"
         elif not is_english_note(text):
             reason = "not an English note"
+        elif fact_key(text) in deleted:
+            reason = "the user had it forgotten"
         else:
             reason, target = _place(item, text, existing, stored, taken, replaced)
             if reason is None and action == "add":
@@ -208,23 +224,34 @@ def _place(
     return ("duplicate" if unchanged else None), target
 
 
-def material(said: Sequence[Said], existing: Sequence[Memory]) -> str:
-    """What the extractor reads: the stored facts with small numbers, then the user's
-    messages with the time of each. No reply of the bot is in it."""
+def material(said: Sequence[Said], existing: Sequence[Memory], actions: Sequence[str] = ()) -> str:
+    """What the extractor reads: the stored facts with small numbers, what the
+    assistant's tools did with the facts at the user's request (if anything), then the
+    user's messages with the time of each. No reply of the bot is in it."""
     facts = [
         f"{number}. [{memory.kind}, importance {memory.importance}] {memory.text}"
         for number, memory in enumerate(existing, start=1)
     ]
+    done = [line for digest in actions for line in digest.splitlines() if line.strip()]
     lines = [f"[{written_date(one.at.date())}, {one.at:%H:%M}] {one.text}" for one in said]
-    return "\n".join(
-        ["FACTS ALREADY STORED", *(facts or [NO_FACTS]), "", "THE USER'S MESSAGES", *lines]
-    )
+    parts = ["FACTS ALREADY STORED", *(facts or [NO_FACTS]), ""]
+    if done:
+        parts += ["WHAT THE ASSISTANT DID AT THE USER'S REQUEST", *done, ""]
+    return "\n".join([*parts, "THE USER'S MESSAGES", *lines])
 
 
 async def extract_facts(
-    client: BaseAIClient, *, model: str, said: Sequence[Said], existing: Sequence[Memory]
+    client: BaseAIClient,
+    *,
+    model: str,
+    said: Sequence[Said],
+    existing: Sequence[Memory],
+    actions: Sequence[str] = (),
 ) -> list[FactChange]:
     """The checked changes to a user's facts after one session.
+
+    ``actions`` are the digests of the session's agent runs: a fact the user had
+    forgotten there is never stored again.
 
     Raises:
         UnusableAnswer: the answer was not usable JSON.
@@ -234,11 +261,11 @@ async def extract_facts(
         client,
         model=model,
         instructions=EXTRACT_PROMPT,
-        material=material(said, existing),
+        material=material(said, existing, actions),
         schema=FACTS_SCHEMA,
         max_tokens=EXTRACT_MAX_OUTPUT_TOKENS,
     )
-    changes, dropped = check_changes(answer, existing)
+    changes, dropped = check_changes(answer, existing, forgotten_facts(actions))
     if dropped:
         logger.warning("Facts dropped by the checks: %s", dict(dropped))
     return changes

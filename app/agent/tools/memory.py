@@ -15,10 +15,16 @@ from app.db.repos import memories
 from app.db.repos.memories import Memory
 from app.memory import retrieval
 from app.memory.embedder import Embedder
-from app.memory.extractor import MAX_FACT_CHARS, MAX_FACTS_PER_USER, fact_key, is_english_note
+from app.memory.extractor import (
+    FORGOT_PREFIX,
+    MAX_FACT_CHARS,
+    MAX_FACTS_PER_USER,
+    fact_key,
+    is_english_note,
+)
 from app.memory.numbers import has_long_number
 
-MAX_LISTED = 100  # facts list_known shows; the most important first
+MAX_LISTED = 30  # facts list_known shows, the most important first: one result's size cap
 MAX_FOUND = 8  # facts one search returns
 MAX_FORGET = 10  # facts one call may delete
 
@@ -136,7 +142,7 @@ class Forget(Tool[ForgetArgs]):
                 "deleted": [{"id": fact.id, "text": fact.text} for fact in removed],
                 "not_found": [memory_id for memory_id in ids if memory_id not in gone],
             },
-            digest_line=f"Forgot (the user asked; never save it again): {texts}",
+            digest_line=f"{FORGOT_PREFIX}{texts}",
             report=Report("forgot", texts),
         )
 

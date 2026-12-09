@@ -265,6 +265,44 @@ async def test_a_provider_error_is_passed_on() -> None:
         await extract(FakeClient([GeminiIntegrationError("busy", status_code=503)]))
 
 
+FORGET_DIGEST = (
+    f"Saved fact 7: Lives in Surat\n{extractor.FORGOT_PREFIX}Likes cricket; Has a dog named Tommy"
+)
+
+
+def test_the_forgotten_facts_are_read_from_the_digests() -> None:
+    assert extractor.forgotten_facts([FORGET_DIGEST, "Language set: Wants replies in Hindi"]) == [
+        "Likes cricket",
+        "Has a dog named Tommy",
+    ]
+    assert extractor.forgotten_facts([]) == []
+
+
+def test_a_fact_the_user_had_forgotten_is_not_learned_again() -> None:
+    changes, dropped = check_changes(
+        {"facts": [add("likes  CRICKET"), add("Likes chess")]},
+        EXISTING,
+        forgotten=["Likes cricket"],
+    )
+    assert [change.text for change in changes] == ["Likes chess"]
+    assert dict(dropped) == {"the user had it forgotten": 1}
+
+
+async def test_the_request_shows_what_the_tools_did() -> None:
+    client = FakeClient([json.dumps({"facts": [add("Likes cricket")]})])
+    changes = await extractor.extract_facts(
+        client, model="utility-model", said=SAID, existing=EXISTING, actions=[FORGET_DIGEST]
+    )
+    assert changes == []
+    content = client.calls[0].messages[0].content
+    assert (
+        "\nWHAT THE ASSISTANT DID AT THE USER'S REQUEST\n"
+        "Saved fact 7: Lives in Surat\n"
+        f"{extractor.FORGOT_PREFIX}Likes cricket; Has a dog named Tommy\n\n"
+        "THE USER'S MESSAGES\n"
+    ) in content
+
+
 def test_the_prompt_states_the_rules_the_checks_enforce() -> None:
     prompt = extractor.EXTRACT_PROMPT
     assert f"at most {MAX_FACT_CHARS} characters" in prompt

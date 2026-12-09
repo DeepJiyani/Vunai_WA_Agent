@@ -15,6 +15,7 @@ again later" and a fixed text, and the journal keeps the run open meanwhile.
 
 import asyncio
 import dataclasses
+import json
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -30,11 +31,13 @@ from app.agent.registry import (
     Registry,
     Report,
     Tool,
+    ToolOutput,
     ToolRefused,
     ToolScope,
     invalid_arguments,
 )
 from app.bot.reply import BotReply
+from app.bot.tokens import estimate_tokens
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos.conversations import LockLost
@@ -60,6 +63,9 @@ TIME_USED_NOTE = (
 # now (then the tools are switched off). The caller adds the prompt and the history.
 StepModel = Callable[[Sequence[Turn], str | None], Awaitable[BotReply]]
 RunEnd = Literal["done", "step_limit", "time_limit"]
+# One tool result, in estimated tokens: results share a part of the prompt's budget
+# (app/bot/context.py, TOOL_RESULTS_TOKENS).
+MAX_TOOL_RESULT_TOKENS = 600
 
 
 @dataclass(frozen=True)
@@ -201,7 +207,7 @@ class AgentLoop:
 
             async def effect(conn: Connection) -> Outcome:
                 output = await asyncio.wait_for(tool.apply(conn, ctx, args), timeout)
-                return Outcome.done(output)
+                return _done(tool, output)  # too large: raises, and the effect rolls back
 
             try:
                 await self._journal.apply(call, effect, elapsed_ms=lambda: self._ms_since(started))
@@ -223,7 +229,7 @@ class AgentLoop:
         elif tool.risk != "READ":
             await self._journal.mark_started(call)
         try:
-            outcome = Outcome.done(await asyncio.wait_for(tool.run(ctx, args), timeout))
+            outcome = _done(tool, await asyncio.wait_for(tool.run(ctx, args), timeout))
         except LockLost:
             raise
         except Exception as exc:
@@ -301,6 +307,15 @@ class AgentLoop:
         logger.info(
             "Tool %s (step %s, call %s): %s", call.call.name, call.step, call.position, call.status
         )
+
+
+def _done(tool: Tool[Any], output: ToolOutput) -> Outcome:
+    """A finished call's outcome, unless its result is too large for the prompt."""
+    size = estimate_tokens(json.dumps(output.payload, ensure_ascii=False))
+    if size > MAX_TOOL_RESULT_TOKENS:
+        logger.error("Tool %s returned %s tokens, over the cap", tool.name, size)
+        raise ToolRefused("result_too_large", f"{tool.name} returned too much to read.")
+    return Outcome.done(output)
 
 
 def _not_run_for_time() -> Outcome:

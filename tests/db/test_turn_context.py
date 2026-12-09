@@ -128,7 +128,7 @@ async def test_a_long_session_is_cut_to_the_budget_and_keeps_the_newest_messages
     call = await turn(db, worker_pool, user.id, "Jawab")
 
     history = sum(estimate_tokens(message.content) for message in call.messages)
-    assert FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + history <= 6000
+    assert FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + history <= 8000
     assert history > 3000  # the budget is used, not wasted
     assert call.messages[-1].content == "chhello savaal"
     assert call.messages[-2].content.startswith("bot 149 ")

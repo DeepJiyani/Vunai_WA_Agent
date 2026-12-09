@@ -22,7 +22,7 @@ import asyncpg
 from app.bot import context
 from app.bot.tokens import estimate_tokens
 from app.core.logging import get_logger
-from app.db.repos import conversations, memories, messages, sessions
+from app.db.repos import agent_runs, conversations, memories, messages, sessions
 from app.db.repos.conversations import Claim
 from app.db.repos.sessions import Session
 from app.integrations.base import BaseAIClient, ChatMessage
@@ -36,6 +36,7 @@ CALLS_TIMEOUT_S = 45.0  # the close holds the user's lock while the model works
 # The most of a session each call reads, in estimated tokens: its newest part.
 CLOSE_INPUT_TOKENS = 12_000
 NOTHING_SAID = "nothing to learn"
+SESSION_RUNS = 50  # agent runs whose digests the extractor reads: what was saved or forgotten
 
 Item = TypeVar("Item")
 
@@ -88,6 +89,7 @@ async def close_session(
     async with pool.acquire() as conn:
         rows = await messages.of_session(conn, session.id)
         existing = await memories.list_for_user(conn, session.user_id)
+        actions = await agent_runs.recent_digests(conn, session.id, limit=SESSION_RUNS)
 
     folded = session.folded_through_id or 0
     turns = [
@@ -114,7 +116,9 @@ async def close_session(
                 turns=turns,
                 session_date=session.started_at.astimezone(zone).date(),
             ),
-            extractor.extract_facts(utility, model=model, said=said, existing=existing),
+            extractor.extract_facts(
+                utility, model=model, said=said, existing=existing, actions=actions
+            ),
         )
     result = await _commit(pool, claim, session, summary, changes)
     if result.added or result.replaced:

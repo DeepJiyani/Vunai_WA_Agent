@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_TOKEN_BUDGET: int = Field(
-        default=6000, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+        default=8000, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
     )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"

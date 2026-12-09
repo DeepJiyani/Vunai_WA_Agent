@@ -7,14 +7,16 @@ Layout (one self-contained folder per provider)::
         <provider>/system.md      fixed prompt template for that model
         <provider>/turn.md        per-turn block ({now}, {turn_hint}), sent after it
         <provider>/memory.md      optional: what the bot remembers, sent before turn.md
+        <provider>/tools.md       optional: how to use the tools, sent after system.md
         <provider>/examples.md    few-shot examples, injected via {examples}
         <provider>/settings.toml  generation settings (and the model, except for Gemini,
                                   whose model is the AGENT_MODEL setting)
 
-system.md must not change between turns, so providers can serve it from their
-prompt cache; everything that changes per turn goes in turn.md, which is sent
-after it. Only static inputs feed ``PromptBundle.version``; per-request values
-({now}, {turn_hint}) are filled in by ``render`` and never change the version.
+system.md and tools.md must not change between turns, so providers can serve them
+from their prompt cache; everything that changes per turn goes in turn.md, which is
+sent after them. tools.md is its own file so that the tuned system.md stays as it
+is. Only static inputs feed ``PromptBundle.version``; per-request values ({now},
+{turn_hint}) are filled in by ``render`` and never change the version.
 
 memory.md is made of paragraphs with a blank line between them, one per kind of
 memory. A paragraph whose placeholder has nothing to show is left out, and with
@@ -41,7 +43,9 @@ MEMORY_PLACEHOLDERS = (
     "{gap}",
     "{previous_summary}",
     "{rolling_summary}",
+    "{recent_actions}",
 )
+ALL_PLACEHOLDERS = SYSTEM_PLACEHOLDERS + TURN_PLACEHOLDERS + MEMORY_PLACEHOLDERS
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 
@@ -79,6 +83,7 @@ class PromptBundle:
     persona: str
     settings: ProviderSettings
     memory_template: str = ""  # empty for a provider without memory.md
+    tools_text: str = ""  # empty for a provider without tools.md
 
     @property
     def version(self) -> str:
@@ -93,6 +98,8 @@ class PromptBundle:
         }
         if self.memory_template:  # a provider without one keeps its version
             inputs["memory_template"] = self.memory_template
+        if self.tools_text:
+            inputs["tools_text"] = self.tools_text
         payload = json.dumps(inputs, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
@@ -105,6 +112,8 @@ class PromptBundle:
         fixed = _fill(
             self.template, {"{persona}": self.persona.strip(), "{examples}": self.examples.strip()}
         )
+        if self.tools_text:
+            fixed = f"{fixed}\n\n{self.tools_text.strip()}"
         this_turn = _fill(
             self.turn_template,
             {"{now}": format_now(now), "{turn_hint}": turn_hint or "No message yet."},
@@ -170,6 +179,11 @@ def load_prompt(provider: str, model: str | None = None) -> PromptBundle:
             SYSTEM_PLACEHOLDERS + TURN_PLACEHOLDERS,
         )
 
+    tools_text = ""
+    if (folder / "tools.md").is_file():
+        tools_text = _read(folder / "tools.md").replace("\r\n", "\n")
+        _check_placeholders(folder / "tools.md", tools_text, (), ALL_PLACEHOLDERS)
+
     settings = _read_settings(folder / "settings.toml")
     model = model or settings.model or _configured_model(provider)
     if not model:
@@ -184,6 +198,7 @@ def load_prompt(provider: str, model: str | None = None) -> PromptBundle:
         persona=_read(PROMPTS_DIR / "_persona.md"),
         settings=settings,
         memory_template=memory_template,
+        tools_text=tools_text,
     )
 
 

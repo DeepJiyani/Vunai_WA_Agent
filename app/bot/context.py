@@ -20,13 +20,21 @@ from app.db.repos.messages import COMMAND_TYPE, HistoryMessage
 from app.integrations.base import ChatMessage
 
 # The parts of the budget, in tokens. Gemini counts the fixed prompt (system.md with
-# the persona and the examples) as 2,210 (measured on 8 December 2026).
-FIXED_PROMPT_TOKENS = 2_250
+# the persona and the examples, then tools.md) as 2,633 (measured on 9 December 2026;
+# system.md alone was 2,210).
+FIXED_PROMPT_TOKENS = 2_650
+# The six tool declarations: 718 tokens as Gemini counts them (9 December 2026), on
+# every call that declares them. Their results during a run get a share of their own;
+# one result may use at most ``MAX_TOOL_RESULT_TOKENS`` (app/agent/loop.py).
+TOOL_DECLARATIONS_TOKENS = 750
+TOOL_RESULTS_TOKENS = 800
 TURN_NOTES_TOKENS = 250
 PROFILE_TOKENS = 300
 MEMORIES_TOKENS = 400
 PREVIOUS_SUMMARY_TOKENS = 250
 ROLLING_SUMMARY_TOKENS = 350
+RECENT_ACTIONS_TOKENS = 200  # what the agent's tools did earlier in the session
+RECENT_RUNS = 3  # the latest agent runs of the session whose digests are shown
 CUT_MARK = "…"
 
 # How a message the bot cannot read yet appears in the history.
@@ -129,6 +137,7 @@ class MemoryView:
     previous_summary: str | None = None  # of the last closed session
     previous_ended_at: datetime | None = None
     rolling_summary: str | None = None  # the older turns of the session that is open
+    recent_actions: Sequence[str] = ()  # digests of the session's latest runs, oldest first
 
 
 @dataclass(frozen=True)
@@ -158,6 +167,8 @@ def build_context(
     """
     block = memory_block(memory, bundle, now)
     used = FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + estimate_tokens(block)
+    if bundle.tools_text:  # the tools are declared, and their results come back
+        used += TOOL_DECLARATIONS_TOKENS + TOOL_RESULTS_TOKENS
     kept, tokens = _fit(rows, answering, max(budget - used, 0))
     kept_ids = {row.id for row in kept}
     left_out = [row.id for row in rows if row.id not in kept_ids and row_text(row)]
@@ -175,8 +186,16 @@ def memory_block(memory: MemoryView, bundle: PromptBundle, now: datetime) -> str
             "{gap}": _age(now - ended) if ended and summary else "",
             "{previous_summary}": summary if ended else "",
             "{rolling_summary}": _shorten(memory.rolling_summary, ROLLING_SUMMARY_TOKENS),
+            "{recent_actions}": _newest_listed(memory.recent_actions, RECENT_ACTIONS_TOKENS),
         }
     )
+
+
+def _newest_listed(digests: Sequence[str], limit: int) -> str:
+    """The lines of the digests, oldest first, keeping the newest that fit."""
+    lines = [line for digest in digests for line in digest.splitlines() if line.strip()]
+    kept = _listed(list(reversed(lines)), limit).splitlines()
+    return "\n".join(reversed(kept))
 
 
 def _fact_line(fact: str) -> str:

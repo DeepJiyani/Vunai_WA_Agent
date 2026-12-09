@@ -217,6 +217,9 @@ async def _build_prompt(
         quoted = None
         if latest.reply_to_wa_id:
             quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
+        actions: list[str] = []
+        if session is not None:
+            actions = await agent_runs.recent_digests(conn, session.id, limit=context.RECENT_RUNS)
     recalled = await retrieval.recall(deps.pool, deps.embedder, user.id, typed)
     now = deps.now()
     remembered = context.MemoryView(
@@ -225,6 +228,7 @@ async def _build_prompt(
         previous_summary=previous.summary if previous else None,
         previous_ended_at=previous.last_message_at if previous else None,
         rolling_summary=session.rolling_summary if session else None,
+        recent_actions=actions,
     )
     built = context.build_context(
         rows,

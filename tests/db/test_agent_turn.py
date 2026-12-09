@@ -230,6 +230,21 @@ async def test_a_run_that_lost_its_lock_at_the_last_call_is_finished_by_the_next
     assert await rig.calls() == [("set_name", "done")]
 
 
+async def test_the_next_turn_sees_what_the_tools_did(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "call me Asha")
+    rig = Rig(db, worker_pool, fake_tool_turn(("set_name", {"text": "Asha"})), "Done!", "Sure.")
+    await rig.turn(user.id)
+    await incoming(worker_pool, PHONE, "what did you just do?")
+    await rig.turn(user.id)
+
+    system = rig.model.calls[-1].system or ""
+    assert "What your tools did earlier in this conversation:\n- Named: Asha" in system
+    assert "What your tools did" not in (rig.model.calls[0].system or "")
+
+
 async def test_delete_my_data_removes_runs_and_calls(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:

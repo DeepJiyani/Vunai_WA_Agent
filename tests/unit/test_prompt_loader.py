@@ -1,5 +1,6 @@
 """Unit tests for prompt loading, rendering and versioning."""
 
+import hashlib
 import shutil
 from dataclasses import replace
 from datetime import datetime
@@ -139,6 +140,49 @@ def test_the_version_changes_with_memory_md() -> None:
     gemini = load_prompt("gemini")
     assert replace(gemini, memory_template=gemini.memory_template + " ").version != gemini.version
     assert replace(gemini, memory_template="").version != gemini.version
+
+
+# --- the tools section (U9) ------------------------------------------------------------
+
+# The tuned Gemini system.md as the Phase 2 gate measured it (D5: Phase 3 adds tools.md
+# beside it and leaves it as it is).
+GEMINI_SYSTEM_SHA256 = "c75a904e6128f4b4f0c00f1687c2cc5ca51185edc8de4b8302e00c47a39209f9"
+
+
+def test_the_gemini_system_md_is_unchanged() -> None:
+    data = (prompt_loader.PROMPTS_DIR / "gemini" / "system.md").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == GEMINI_SYSTEM_SHA256
+
+
+def test_tools_md_ends_the_fixed_part() -> None:
+    bundle = load_prompt("gemini", model="m")
+    fixed = bundle.render(NOW, "HINT").fixed
+    assert bundle.tools_text.startswith("YOUR TOOLS")
+    assert fixed.endswith(bundle.tools_text.strip())
+    assert fixed.index("EXAMPLES") < fixed.index("YOUR TOOLS")
+    assert "YOUR TOOLS" not in bundle.render(NOW, "HINT").per_turn
+
+
+def test_the_version_changes_with_tools_md() -> None:
+    gemini = load_prompt("gemini", model="m")
+    assert replace(gemini, tools_text=gemini.tools_text + " ").version != gemini.version
+    assert replace(gemini, tools_text="").version != gemini.version
+
+
+def test_only_gemini_has_tools_md() -> None:
+    for provider in ("claude", "openai"):
+        bundle = load_prompt(provider)
+        assert bundle.tools_text == ""
+        assert "YOUR TOOLS" not in bundle.render(NOW, "HINT").text
+
+
+def test_tools_md_takes_no_placeholders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shutil.copytree(prompt_loader.PROMPTS_DIR, tmp_path / "prompts")
+    tools = tmp_path / "prompts" / "gemini" / "tools.md"
+    tools.write_text(tools.read_text(encoding="utf-8") + "\n{now}\n", "utf-8")
+    monkeypatch.setattr(prompt_loader, "PROMPTS_DIR", tmp_path / "prompts")
+    with pytest.raises(PromptConfigError, match="now"):
+        load_prompt("gemini", model="m")
 
 
 def test_memory_md_must_have_every_placeholder(

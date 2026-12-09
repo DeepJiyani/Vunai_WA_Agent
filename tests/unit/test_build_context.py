@@ -1,5 +1,6 @@
 """The context builder: the token budget and the memory block (U6, U7)."""
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 from app.bot import context
@@ -8,7 +9,10 @@ from app.bot.context import (
     MEMORIES_TOKENS,
     PREVIOUS_SUMMARY_TOKENS,
     PROFILE_TOKENS,
+    RECENT_ACTIONS_TOKENS,
     ROLLING_SUMMARY_TOKENS,
+    TOOL_DECLARATIONS_TOKENS,
+    TOOL_RESULTS_TOKENS,
     TURN_NOTES_TOKENS,
     MemoryView,
     build_context,
@@ -19,7 +23,11 @@ from app.db.repos.messages import HistoryMessage, Role
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 BUNDLE = load_prompt("gemini", model="m")
-BUDGET = 6000
+BUDGET = 8000
+# What every Gemini call spends before memory and history: the fixed prompt, the notes
+# for the turn, the tool declarations and the share of the tools' results.
+FIXED_SHARE = FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + TOOL_DECLARATIONS_TOKENS
+FIXED_SHARE += TOOL_RESULTS_TOKENS
 GUJARATI = "આજે ઓફિસમાં આખો દિવસ મીટિંગ જ ચાલી, માથું દુખે છે અને હજુ ઘણું કામ બાકી છે"
 HINDI = "आज ऑफिस में पूरा दिन मीटिंग ही चली, सिर दुख रहा है और अभी बहुत काम बाकी है"
 NOTHING = MemoryView()
@@ -58,7 +66,7 @@ def test_a_short_chat_fits_whole_and_nothing_is_left_out() -> None:
     assert len(built.history) == 9
     assert built.left_out_ids == [] and built.memory_block == ""
     assert built.estimated_tokens == (
-        FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + sum(estimate_tokens(r.text or "") for r in rows)
+        FIXED_SHARE + sum(estimate_tokens(r.text or "") for r in rows)
     )
 
 
@@ -67,7 +75,7 @@ def test_a_long_chat_stays_inside_the_budget_and_the_newest_messages_win() -> No
     built = build(rows)
 
     assert built.estimated_tokens <= BUDGET
-    assert FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + history_tokens(built) <= BUDGET
+    assert FIXED_SHARE + history_tokens(built) <= BUDGET
     assert built.history[-1].content.startswith("301 ") and built.history[-1].role == "user"
     kept = [int(turn.content.split()[0]) for turn in built.history]
     assert kept == list(range(kept[0], 302))  # the newest, with no holes
@@ -192,7 +200,26 @@ def test_a_fact_that_no_longer_fits_is_skipped_and_a_shorter_one_is_kept() -> No
 
 
 def test_the_fixed_prompt_is_still_the_size_that_was_measured() -> None:
-    """Gemini counted 2,210 tokens. If the prompt grows, measure again
+    """Gemini counted 2,633 tokens (estimate 3,910). If the prompt grows, measure again
     (scripts/calibrate_tokens.py explains how) and raise FIXED_PROMPT_TOKENS."""
     fixed = BUNDLE.render(NOW, "").fixed
     assert estimate_tokens(fixed) <= FIXED_PROMPT_TOKENS * 1.5
+
+
+def test_what_the_tools_did_shows_the_newest_lines_that_fit() -> None:
+    digests = [f"Saved fact {n}: Likes the number {n} a lot" for n in range(60)]
+    block = build(long_chat(3), MemoryView(recent_actions=["\n".join(digests[:30]), *digests[30:]]))
+    actions = block.memory_block.split("What your tools did earlier in this conversation:\n")[1]
+    lines = actions.splitlines()
+    assert estimate_tokens(actions) <= RECENT_ACTIONS_TOKENS
+    assert lines[-1] == "- Saved fact 59: Likes the number 59 a lot"  # the newest, last
+    assert lines == sorted(lines, key=lambda line: int(line.split()[3].rstrip(":")))
+
+
+def test_without_tools_there_is_no_share_for_them() -> None:
+    plain = dataclasses.replace(BUNDLE, tools_text="")
+    rows = long_chat(9)
+    built = build_context(rows, {rows[-1].id}, NOTHING, plain, budget=BUDGET, now=NOW)
+    assert built.estimated_tokens == (
+        FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + sum(estimate_tokens(r.text or "") for r in rows)
+    )
