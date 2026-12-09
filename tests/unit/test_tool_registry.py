@@ -181,6 +181,6 @@ async def test_current_time_in_the_users_zone() -> None:
         "time_12h": "9:05 AM",
         "timezone": zone,
     }
-    assert out.checkable == ("09:05", "9:05 AM", "Monday, 14 December 2026")
+    assert out.checkable == ("9:05 AM", "Monday, 14 December 2026")
     assert out.digest_line is None
     assert policy.check(CurrentTime()).allowed

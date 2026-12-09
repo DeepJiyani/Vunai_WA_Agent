@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.agent import policy
+from app.agent import number_check, policy
 from app.agent.digest import build_digest, with_report
 from app.agent.journal import Journal, JournalCall, NewCall, Outcome, Step
 from app.agent.registry import (
@@ -57,6 +57,12 @@ TIME_USED_NOTE = (
     "The time for this message is almost up, so you cannot use any more tools. Reply to "
     "the user now. Say plainly what was done, going only by the tool results above, and "
     "what was not done."
+)
+# What the model is told when its reply had times, amounts or IDs from nowhere.
+NUMBERS_NOTE = (
+    "Your last reply mentioned {values}, which neither the tool results above nor the "
+    "user's messages give. Write your reply again, and take every time, amount and ID "
+    "only from the tool results above."
 )
 
 # One model answer: the run's turns so far go in, with a note when it must answer in text
@@ -104,7 +110,11 @@ class AgentLoop:
         language: Language,
         limits: Limits | None = None,
         clock: Callable[[], float] = time.monotonic,
+        known_text: str = "",
     ) -> None:
+        """``known_text`` is what the reply may quote besides the tool results: the
+        user's messages, what the bot remembers and the date and time it was shown."""
+        self._known_text = known_text
         self._model = model
         self._registry = registry
         self._journal = journal
@@ -128,15 +138,23 @@ class AgentLoop:
         if self._steps:  # a restarted run: finish the calls of its last turn first
             await self._run_calls(self._steps[-1])
 
+        rejected: str | None = None  # a reply whose numbers came from nowhere
         while True:
             left = self._time_left()
             if left <= 0:
+                if rejected is not None:
+                    return self._finished("time_limit", self._corrected(rejected), from_model=True)
                 return self._stopped("time_limit")
-            note = None
+            limit_note = None
             if self._model_calls >= self._limits.max_model_calls - 1:
-                note = STEPS_USED_NOTE
+                limit_note = STEPS_USED_NOTE
             elif left < self._limits.final_call_reserve_s:
-                note = TIME_USED_NOTE
+                limit_note = TIME_USED_NOTE
+            fix_note = None
+            if rejected is not None:
+                wrong = number_check.unsupported(rejected, self._sources())
+                fix_note = NUMBERS_NOTE.format(values=", ".join(v.text for v in wrong))
+            note = "\n\n".join(n for n in (limit_note, fix_note) if n) or None
 
             started = self._clock()
             reply = await self._model(self._turns(), note)
@@ -144,15 +162,24 @@ class AgentLoop:
             self._work_ms += spent
             self._model_calls += 1
             result = reply.result
+            status: RunEnd = "done"
+            if limit_note is not None:
+                status = "step_limit" if limit_note is STEPS_USED_NOTE else "time_limit"
             if not result.tool_calls:
                 await self._journal.count_answer(work_ms=spent)
-                status: RunEnd = "done"
-                if note is not None:
-                    status = "step_limit" if note is STEPS_USED_NOTE else "time_limit"
+                if not self._numbers_fit(reply.text):
+                    if rejected is None and self._can_ask_again():
+                        rejected = reply.text  # asked once more, with the wrong values named
+                        continue
+                    return self._finished(status, self._corrected(reply.text), from_model=True)
                 return self._finished(status, reply.text, from_model=True)
             if note is not None:  # asked for tools although they were switched off
                 await self._journal.count_answer(work_ms=spent)
-                return self._stopped("step_limit" if note is STEPS_USED_NOTE else "time_limit")
+                if rejected is not None:
+                    return self._finished(status, self._corrected(rejected), from_model=True)
+                return self._stopped(
+                    "step_limit" if limit_note is STEPS_USED_NOTE else "time_limit"
+                )
 
             assert result.model_turn is not None, "an answer with tool calls keeps its turn"
             calls = [self._check(call) for call in result.tool_calls]
@@ -286,6 +313,37 @@ class AgentLoop:
             fallback_text(status, self._language), unfinished.reports, self._language
         )
         return dataclasses.replace(unfinished, text=text)
+
+    # -- the number check ----------------------------------------------------------------
+
+    def _done_outcomes(self) -> list[Outcome]:
+        outcomes = [c.outcome for s in self._steps for c in s.calls if c.outcome is not None]
+        return [o for o in outcomes if o.status == "done"]
+
+    def _sources(self) -> list[str]:
+        """Where the reply's numbers may come from: the tool results and the known text."""
+        done = self._done_outcomes()
+        results = [json.dumps(o.for_model, ensure_ascii=False) for o in done]
+        return [self._known_text, *results, *(value for o in done for value in o.checkable)]
+
+    def _numbers_fit(self, text: str) -> bool:
+        """True when no tool was used, or every time, amount and ID has a source."""
+        if not self._done_outcomes():
+            return True
+        wrong = number_check.unsupported(text, self._sources())
+        if wrong:
+            logger.warning("A reply had %s time(s), amount(s) or ID(s) from nowhere", len(wrong))
+        return not wrong
+
+    def _can_ask_again(self) -> bool:
+        return self._model_calls < self._limits.max_model_calls and self._time_left() > 0
+
+    def _corrected(self, text: str) -> str:
+        """A reply whose numbers stayed wrong, with the values the tools gave after it."""
+        values = list(dict.fromkeys(v for o in self._done_outcomes() for v in o.checkable))
+        if not values:
+            return text
+        return f"{text}\n\n({', '.join(values)})"
 
     # -- helpers -------------------------------------------------------------------------
 

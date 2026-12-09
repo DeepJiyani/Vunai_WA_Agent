@@ -19,6 +19,7 @@ from app.agent.loop import AgentLoop
 from app.agent.registry import ToolScope
 from app.agent.tools import CHANGE_FACTS
 from app.bot import context
+from app.bot.prompt_loader import format_now
 from app.bot.reply import BotReply, generate_reply
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
@@ -83,6 +84,12 @@ class FrozenPrompt:
     memory: str
     turn_hint: str
     history_overflowed: bool
+
+    def known_text(self) -> str:
+        """What a reply may quote besides the tool results (the number check)."""
+        return "\n".join(
+            [format_now(self.now), self.memory, *(message.content for message in self.history)]
+        )
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -176,6 +183,7 @@ async def model_reply(
         ),
         language=language,
         limits=deps.agent_limits,
+        known_text=prompt.known_text(),
     )
     try:
         result = await loop.run()

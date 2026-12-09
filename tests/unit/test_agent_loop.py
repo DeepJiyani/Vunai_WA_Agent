@@ -127,6 +127,7 @@ class Rig:
         self.journal = MemoryJournal()
         self.clock = 0.0
         self.seconds_per_call = seconds_per_call
+        self.known_text = ""
 
     async def step(self, turns: Sequence[Turn], note: str | None) -> BotReply:
         self.clock += self.seconds_per_call
@@ -156,6 +157,7 @@ class Rig:
             language="en",
             limits=limits,
             clock=lambda: self.clock,
+            known_text=self.known_text,
         )
         return await loop.run()
 
@@ -348,6 +350,54 @@ async def test_a_restarted_run_runs_only_the_calls_that_had_not_ended() -> None:
     assert result.text == "Saved both."
     assert len(rig.client.calls) == 2  # the tool turn was not asked for again
     assert rig.journal.state.model_calls == 2
+
+
+class Clock(Tool[NoArgs]):
+    name = "clock"
+    description = "The time."
+    args = NoArgs
+    risk = "READ"
+
+    async def run(self, ctx: ToolContext, args: NoArgs) -> ToolOutput:
+        return ToolOutput(payload={"time": "9:05 AM"}, checkable=("9:05 AM",))
+
+
+def clock_rig(*answers: FakeAnswer) -> Rig:
+    rig = Rig(fake_tool_turn(("clock", {})), *answers)
+    rig.registry = Registry([Clock(), Echo()])
+    return rig
+
+
+async def test_a_reply_with_a_made_up_time_is_written_again_once() -> None:
+    rig = clock_rig("It's 9:15 AM.", "It's 9:05 AM.")
+    result = await rig.run()
+    assert result.text == "It's 9:05 AM."
+    assert len(rig.client.calls) == 3
+    again = rig.client.calls[2]
+    assert "9:15 AM" in (again.system or "") and again.options.tool_choice == "none"
+
+
+async def test_a_time_still_wrong_after_that_gets_the_tools_value_added() -> None:
+    rig = clock_rig("It's 9:15 AM.", "It's 9:20 AM.")
+    result = await rig.run()
+    assert result.text == "It's 9:20 AM.\n\n(9:05 AM)"
+    assert result.status == "done" and result.from_model
+    assert len(rig.client.calls) == 3
+
+
+async def test_numbers_are_not_checked_without_a_tool_call() -> None:
+    rig = Rig("Meet at 9:15 AM, it costs ₹300.")
+    result = await rig.run()
+    assert result.text == "Meet at 9:15 AM, it costs ₹300."
+    assert len(rig.client.calls) == 1
+
+
+async def test_the_users_own_numbers_may_be_quoted() -> None:
+    rig = clock_rig("Your ₹300 note is fine; it's 9:05 AM.")
+    rig.known_text = "I paid ₹300 today"
+    result = await rig.run()
+    assert len(rig.client.calls) == 2
+    assert result.text == "Your ₹300 note is fine; it's 9:05 AM."
 
 
 async def test_errors_of_the_model_call_reach_the_caller() -> None:

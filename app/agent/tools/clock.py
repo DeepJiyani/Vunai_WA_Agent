@@ -25,5 +25,5 @@ class CurrentTime(Tool[NoArgs]):
                 "time_12h": clock_12,
                 "timezone": ctx.timezone,
             },
-            checkable=(clock_24, clock_12, written_date(now.date())),
+            checkable=(clock_12, written_date(now.date())),
         )
