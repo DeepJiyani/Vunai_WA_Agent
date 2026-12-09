@@ -37,7 +37,7 @@ from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
 from app.worker.chat_worker import ChatWorker, WorkerConfig
 from app.worker.supervisor import supervise
-from app.worker.turn import TurnDeps, run_turn
+from app.worker.turn import TurnDeps, WhatsApp, run_turn
 from app.worker.wakeup import AnotherWorkerRunning, Listener
 
 logger = get_logger("app.worker")
@@ -55,7 +55,7 @@ def model_client(settings: Settings) -> BaseAIClient:
     return GeminiClient(settings)
 
 
-def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsAppClient) -> TurnDeps:
+def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> TurnDeps:
     """What every turn uses. The fake model is counted under its own name, never the real one's."""
     fake = settings.LLM_PROVIDER == "fake"
     model = FAKE_MODEL if fake else settings.AGENT_MODEL

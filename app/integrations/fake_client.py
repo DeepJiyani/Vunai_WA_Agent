@@ -2,9 +2,10 @@
 
 ``LLM_PROVIDER=fake`` makes the bot use it; the settings refuse it in production.
 By default it answers every chat with a short text quoting the start of the last
-message, so a local dry run shows which messages were answered together. A call
-that asks for JSON gets the smallest answer its schema allows. Tests queue exact
-answers, or exceptions to raise, with ``queue``.
+message, so a local dry run shows which messages were answered together. If its
+prompt carried notes about the user, the answer lists them too, so the same run
+shows what was remembered. A call that asks for JSON gets the smallest answer its
+schema allows. Tests queue exact answers, or exceptions to raise, with ``queue``.
 
 Its embeddings need no model either: each word of a text adds to one position of
 the vector, so texts that share words are close and unrelated texts are not.
@@ -32,6 +33,7 @@ from app.integrations.base import (
 
 FAKE_MODEL = "fake"
 QUOTE_CHARS = 40
+MEMORY_HEADING = "WHAT YOU REMEMBER"  # starts the notes about the user in a chat prompt
 FAKE_EMBEDDING_DIMENSIONS = 64
 FAKE_JSON_TEXT = "Fake text"
 # A queued answer: reply text, a full result (to fake a block or a cut-off), or an error.
@@ -88,6 +90,18 @@ def fake_embedding(text: str, dimensions: int = FAKE_EMBEDDING_DIMENSIONS) -> li
     return [value / length for value in vector]
 
 
+def remembered_notes(system: str | None) -> list[str]:
+    """The notes about the user that a chat prompt carries, one per listed line."""
+    _, _, block = (system or "").partition(MEMORY_HEADING)
+    notes: list[str] = []
+    for line in block.splitlines():
+        if line.startswith("- "):
+            notes.append(line[2:].strip())
+        elif line.isupper():  # the next heading: the notes are over
+            break
+    return notes
+
+
 def smallest_json(schema: dict[str, Any]) -> Any:
     """The smallest value that fits a JSON schema: required fields only, empty lists."""
     if "enum" in schema:
@@ -140,7 +154,10 @@ class FakeClient(BaseAIClient):
         if self.delay:
             await asyncio.sleep(self.delay)
 
-        answer = self._answers.popleft() if self._answers else self._default(messages, options)
+        if self._answers:
+            answer = self._answers.popleft()
+        else:
+            answer = self._default(system_text(system), messages, options)
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, AIGenerationResult):
@@ -148,12 +165,16 @@ class FakeClient(BaseAIClient):
         input_chars = len(system_text(system) or "") + sum(len(m.content) for m in messages)
         return fake_result(answer, model=options.model or FAKE_MODEL, input_chars=input_chars)
 
-    def _default(self, messages: list[ChatMessage], options: ChatOptions) -> str:
+    def _default(
+        self, system: str | None, messages: list[ChatMessage], options: ChatOptions
+    ) -> str:
         if options.json_schema is not None:
             return json.dumps(smallest_json(options.json_schema), ensure_ascii=False)
         last = messages[-1].content if messages else ""
         quote = last if len(last) <= QUOTE_CHARS else f"{last[:QUOTE_CHARS]}…"
-        return f"Fake reply {len(self.calls)} to: {quote}"
+        notes = remembered_notes(system)
+        remembers = f" (remembers: {'; '.join(notes)})" if notes else ""
+        return f"Fake reply {len(self.calls)} to: {quote}{remembers}"
 
     async def embed(
         self,

@@ -12,7 +12,7 @@ Set in `.env`; each role is one line, so changing a model is a config change.
 | Utility (summaries, fact extraction) | `UTILITY_MODEL` | `gemini-3.5-flash-lite` | Phase 2 |
 | Firewall (reads outside content) | `FIREWALL_MODEL` | `gemini-3.5-flash-lite` | Phase 5 |
 | Browser sub-agent | `BROWSER_MODEL` | `gemini-3.5-flash-lite` | Phase 8 |
-| Embeddings | (Phase 2 setting) | `gemini-embedding-001`, 3072 dimensions | Phase 2 |
+| Embeddings | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `gemini-embedding-001`, 768 dimensions | Phase 2 |
 
 ## 2. Free-tier limits
 
@@ -35,6 +35,17 @@ What this means:
 - On 8 December the usage column already showed 317 of 500 flash-lite calls and more than 20 calls on the 20-a-day models, from development and eval runs. Keep an eye on this column; if usage appears that nobody ran, the key is in use somewhere else (for example an old deployment) and should be replaced.
 
 The daily limit resets at midnight Pacific time, which is 1:30 PM in India (12:30 PM during US daylight saving time).
+
+**Calls per purpose (Phase 2).** Every call goes through the shared limiter with a purpose. Chat and embeddings may use the whole day; the others stop at a share of it and leave calls a minute free for chat.
+
+| Purpose | What | Share of the day | Calls a minute left for chat |
+|---|---|---|---|
+| `chat` | A reply | 100% | |
+| `memory` | Fold of a long session (1 call), close of a session (2 calls: summary and facts) | 90% | 2 |
+| `embed` | Facts after a close (1 call for all of them), a message when the facts no longer all fit, housekeeping | 100% of the embedding model's day | |
+| `eval` | Language and memory evals | 70% | 2 |
+
+A normal session costs its replies plus 2 utility calls and 1 embedding when it closes. A user with few facts needs no embedding call per message: all their facts fit in the prompt.
 
 ## 3. Smoke test results
 
@@ -65,7 +76,7 @@ Estimates, against the agent model's 500 calls a day (less whatever development 
 |---|---|---|
 | Phase 0 | Smoke test, once per model tried | 8 per model |
 | Phase 1 | Language evals without judge: 44 scenarios, 129 turns. With the LLM judge on the judge model: 44 more. Manual chat on the phone: about 30 | 130 + 44 + 30 |
-| Phase 2 | Language evals again (130), multi-session recall set (about 60 turns plus summaries and extraction, about 100), embeddings (separate limit) | about 230 |
+| Phase 2 | Language evals again (130), memory evals (10 scenarios: 35 replies and 12 session closes of 2 calls, about 60; 12 embeddings on their own limit), live checks on the phone (about 40) | about 230 |
 | Phase 3 | 30 tool scenarios with up to 3 calls each (90), language evals (130) | about 220 |
 | Phase 4 | 60 time phrases (60), soak with 50 reminders (no model calls when firing) | about 60 |
 | Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120) | about 200 |

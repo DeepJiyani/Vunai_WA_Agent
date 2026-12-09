@@ -94,7 +94,7 @@ def _parse_scenario(item: dict, path: Path) -> Scenario:
     english = "english" in tags and not {"hindi", "gujarati"} & set(tags)
     gujarati = "gujarati" in tags and not {"hindi", "english"} & set(tags)
     for raw in raw_turns:
-        turn = _parse_turn(raw, previous, f"{path.name}:{scenario_id}", english, gujarati)
+        turn = parse_turn(raw, previous, f"{path.name}:{scenario_id}", english, gujarati)
         turns.append(turn)
         previous = turn.allowed_scripts if turn.allowed_scripts is not None else previous
 
@@ -108,7 +108,7 @@ def _parse_scenario(item: dict, path: Path) -> Scenario:
     )
 
 
-def _parse_turn(
+def parse_turn(
     raw: dict, previous: tuple[Script, ...] | None, where: str, english: bool, gujarati: bool
 ) -> Turn:
     user = str(raw.get("user", "")).strip()

@@ -53,6 +53,16 @@ below in its own style, and every eval check in `evals/checks.py` cites a rule I
 | --- | --- |
 | TIME-01 | Use the provided current date and time (IST) to interpret "aaje", "kal", "parso", "aaj raat", and for greetings that fit the time of day. Note that "kal" can mean yesterday or tomorrow; use the verb tense and context. |
 
+## MEM: Memory
+
+From Phase 2 the prompt carries a "what you remember" block: facts about the user and a summary of the previous conversation. The block is written in English; that says nothing about the language of the reply. The rules are in `app/bot/prompts/gemini/memory.md`; the Claude and OpenAI prompts get their own when they are used for chat again. The memory evals (`evals/memory/`) check them.
+
+| ID | Rule |
+| --- | --- |
+| MEM-01 | **Use memories naturally.** Bring in what is remembered only where it fits, the way a friend who remembers would. Never recite the notes or say that there are notes. Asked what it remembers, it tells plainly. |
+| MEM-02 | **Now beats a note.** If something the user says now conflicts with a memory, what they say now is right. A remembered standing request ("always reply in English") counts as LANG-10. |
+| MEM-03 | **Never invent, never claim an erase.** Never make up a memory. Never claim that something was stopped, deleted or saved: STOP and DELETE MY DATA are handled by code, and for a wish that is no exact command the bot names the exact command. |
+
 ## SAFE: Safety
 
 | ID | Rule |

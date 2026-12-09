@@ -119,6 +119,16 @@ async def test_fake_waits_for_its_delay() -> None:
     assert result.text == "Fake reply 1 to: hi"
 
 
+async def test_fake_default_reply_lists_the_notes_its_prompt_carried() -> None:
+    client = FakeClient()
+    system = (
+        "RULES\n- be kind\n\nWHAT YOU REMEMBER\nThese are your notes.\n\nAbout them:\n"
+        "- Name is મીરા\n\nMay matter now:\n- Lives in Rajkot\n\nTHIS TURN\n- a note on the turn"
+    )
+    result = await client.generate_chat(system, [ChatMessage(role="user", content="hi")])
+    assert result.text == "Fake reply 1 to: hi (remembers: Name is મીરા; Lives in Rajkot)"
+
+
 def test_fake_provider_is_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="not production"):
         Settings(_env_file=None, ENVIRONMENT="production", LLM_PROVIDER="fake")  # type: ignore[call-arg]

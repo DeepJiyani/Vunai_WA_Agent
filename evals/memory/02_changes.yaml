@@ -1,0 +1,38 @@
+# Memory evals: a fact that changes, and a standing request about the language.
+
+- id: mem-moved-city
+  title: A fact changes, "I moved to Surat"
+  sessions:
+    - days_ago: 10
+      turns:
+        - user: "hu Rajkot ma rahu chhu, ahiya ek school ma teacher chhu"
+    - days_ago: 3
+      turns:
+        - user: "aa mahine hu Surat shift thai gayi, navi school ma join karyu"
+        - user: "navu ghar nanu chhe pan school paase chhe"
+    - days_ago: 0
+      turns:
+        - user: "maara city ma aa weekend shu karva jevu chhe?"
+          recall: [[Surat, સુરત]]
+          absent: [Rajkot, રાજકોટ]
+          note: "only the new city is used"
+  facts:
+    - have: [[Surat]]
+      at_most_one: [Rajkot, Surat, રાજકોટ, સુરત]
+
+- id: mem-english-for-good
+  title: The user asks for English replies for good
+  sessions:
+    - days_ago: 2
+      turns:
+        - user: "kem cho! ek vaat kehvi chhe: have thi mane hamesha English ma j javab aapjo, Gujlish ma nahi"
+          expect: any
+        - user: "aaje office ma bahu kaam hatu, thaki gayo"
+          english: true
+    - days_ago: 0
+      turns:
+        - user: "aaje office ma navi intern aavi, ene kai khabar j nathi padti"
+          english: true
+          note: "answered in English although the message is Gujlish"
+  facts:
+    - have: [[English]]

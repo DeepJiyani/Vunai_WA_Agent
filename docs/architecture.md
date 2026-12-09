@@ -40,10 +40,16 @@ This document describes the layered architecture, module responsibilities, data 
 │   ├── bot/                         # Prompts, hints, reply.py (one model attempt),
 │   │                                #   cleanup.py, context.py (history for a turn)
 │   ├── messaging/                   # parse.py (webhook items), inbound.py (save),
-│   │                                #   outbound.py (send protocol), fallbacks.py
+│   │                                #   outbound.py (send protocol), fallbacks.py,
+│   │                                #   commands.py and privacy.py (STOP, START, delete)
+│   ├── memory/                      # sessions.py, summarizer.py (fold, summary),
+│   │                                #   extractor.py (facts), close.py, embedder.py,
+│   │                                #   retrieval.py, json_call.py, prompts/
 │   ├── worker/                      # chat_worker.py (claim loop), turn.py (one turn),
+│   │                                #   command_turn.py, session_work.py (fold, close),
 │   │                                #   lock.py, wakeup.py, model_call.py, supervisor.py
-│   ├── scheduler/                   # jobs_loop.py, handlers.py (housekeeping)
+│   ├── scheduler/                   # jobs_loop.py, handlers.py (housekeeping: model-call
+│   │                                #   records, retention, missing embeddings)
 │   ├── core/
 │   │   ├── config.py                # Pydantic Settings (env loading & computed properties)
 │   │   ├── constants.py             # Immutable constants, prefixes, timeouts, base URLs
@@ -80,7 +86,8 @@ This document describes the layered architecture, module responsibilities, data 
 │   │       └── whatsapp.py          # GET/POST /api/v1/whatsapp/webhook, POST /messages/text
 │   └── utils/
 │       └── helpers.py               # Phone number E.164 normalization and secret masking
-├── evals/                           # Language evals (scenarios, checks, LLM judge)
+├── evals/                           # Language evals (scenarios, checks, LLM judge) and
+│                                    #   memory evals (memory/*.yaml, memory_runner.py)
 ├── scripts/                         # check.ps1, dev.ps1, CLI tools
 └── tests/
     ├── conftest.py                  # mock settings, a fresh app per test, ADMIN_HEADERS
@@ -138,3 +145,19 @@ Two processes share one Postgres database. The **API** only saves what Meta send
 **The jobs loop** (`app/scheduler/`) runs timed work from the `jobs` table with retries. A job never sends a message; one that concerns a user adds an inbox event in the transaction that marks the job done. Phase 1 has one job: daily housekeeping of the model-call records.
 
 **The model-call limiter** counts every call in `llm_calls`, per model, against the free-tier limits per minute and per day (the quota day starts at midnight Pacific time). Chat may use the whole limit; evals stop at 70% of the day and leave two calls a minute free, so an eval run cannot silence the chat.
+
+---
+
+## 6. Sessions and memory (Phase 2)
+
+The detailed design is in [the Phase 2 plan](phase_plans/phase_2.md), section 3. All of it runs in the worker, under the user's lock.
+
+1. **Sessions** (`app/memory/sessions.py`). A turn gives the user's new messages their session; a gap of 45 minutes starts a new one. The reply joins the session of what it answers.
+2. **The prompt** (`app/bot/context.py`). A chat call has a budget of 6,000 input tokens. A "what you remember" block comes before "THIS TURN": the profile facts, the facts that may matter now, the summary of the previous session with how long ago it was, and the running notes of a long session. The rest of the budget goes to the newest messages.
+3. **Fold.** When the session's older turns no longer fit, one call after the reply folds them into the running notes (at most 180 words). The newest turns stay as they were written.
+4. **Close** (`app/worker/session_work.py`, `app/memory/close.py`). The claim query also finds sessions that are due, once the user has been quiet for 2 minutes; waiting messages always come first. Two calls run at the same time: a summary that sees both sides, and a fact extractor that sees only what the user wrote. Code checks every fact (no long numbers, no fact it was not shown, at most 8 new, at most 300 per user). One fenced transaction saves the summary, the facts and `closed_at`. A failed close is tried again after 2 minutes and 10 minutes; the third failure closes the session without a summary.
+5. **Embeddings and recall** (`app/memory/embedder.py`, `retrieval.py`). New and changed facts are embedded right after the close, 768 dimensions in one request. A reply gets every profile fact, and all other facts while they fit; beyond that the 8 closest to the message above a similarity of 0.60, or a search by words when the embedding call fails or is slow.
+6. **Commands** (`app/messaging/commands.py`, `app/worker/command_turn.py`). STOP, START, DELETE MY DATA and its YES are answered by code before any model call. A deletion sends its last text first, then deletes the user's row in one transaction; every table that holds user data goes with it, and a keyed hash of the number stays.
+7. **Retention** (`app/scheduler/handlers.py`). Daily housekeeping deletes messages of closed sessions after 90 days, and embeds facts that have no vector of the current model.
+
+Summaries, facts and message text are never logged: only IDs and counts.

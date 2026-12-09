@@ -782,6 +782,15 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - **Fixed texts and admin messages** are not in the history. Their records go after 90 days whatever their status: a text that could not be sent for 90 days is not sent later.
   - **Inbox entries that belong to no message** go after 90 days once they are handled. One that still waits stays.
   - Housekeeping logs the three counts, nothing else.
+- **Step 14 (9 December).** The memory evals as built:
+  - **Each scenario runs in its own throwaway schema** of the test database, through `run_turn` and the worker's claim query, with the real model. The schema is dropped afterwards; one left behind by a stopped run is dropped at the next start.
+  - **Time passes** by moving every stored moment of the schema back by the gap between two sessions. A session is closed with the real close right before the same user's next session starts.
+  - **Every call counts as an eval call of no user** in the main database, so the run keeps to 70% of the day. When the share is used up, the run stops and continues with `--resume`.
+  - **Checks:** words a reply or the stored facts must have (recall), words they must not have (absent; for numbers also the summaries), at most one fact about a thing that changed (counted as recall), and the script check of the language evals. Dates are written as "the day N days from the last session", so a scenario works on any day.
+  - **The set costs** about 60 calls of the chat model (35 replies, 12 closes of 2 calls) and 12 embeddings.
+  - **A real run of one scenario** passed: "kal" said on 2 December was stored as 3 December and named a week later.
+  - **C1** is a process test: facts are learned and the session closed, then a new worker process answers, and the stand-in model's reply lists the notes its prompt carried. The stand-in model does that in every local run now.
+  - Docs: the runbook (commands, what users can do, retention, `DATA_HASH_KEY`), the architecture (section 6), `llm_limits.md` (purposes, budget), the behaviour spec (MEM-01 to MEM-03) and the README.
 
 ## 10. Day-by-day schedule
 

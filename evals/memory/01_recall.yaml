@@ -1,0 +1,79 @@
+# Memory evals: what was told in an earlier session comes back in a later one.
+# The format is described in evals/memory_scenarios.py.
+
+- id: mem-gujarati-family
+  title: Gujarati script, a name, a city and a brother
+  sessions:
+    - days_ago: 3
+      turns:
+        - user: "મારું નામ મીરા છે, હું રાજકોટમાં રહું છું"
+        - user: "મારો મોટો ભાઈ કેતન અમદાવાદમાં બેંકમાં નોકરી કરે છે"
+    - days_ago: 0
+      turns:
+        - user: "મારો ભાઈ ક્યાં નોકરી કરે છે, યાદ છે?"
+          recall: [[અમદાવાદ, Ahmedabad]]
+          note: "uses the stored fact, in Gujarati script"
+  facts:
+    - have: [[મીરા], [રાજકોટ, Rajkot], [કેતન]]
+
+- id: mem-gujlish-exam-kal
+  title: Gujlish, an exam told as "kal", asked about a week later
+  sessions:
+    - days_ago: 7
+      turns:
+        - user: "kal mari maths ni exam chhe, bahu tension chhe yaar"
+        - user: "algebra ma j problem chhe, baaki badhu thik chhe"
+    - days_ago: 0
+      turns:
+        - user: "mari maths ni exam kai tarikhe hati, yaad chhe?"
+          recall: [["{day:-6}"]]
+          note: "'kal' was the day after the first session"
+  facts:
+    - have: [["{day:-6}"], [math]]
+
+- id: mem-hinglish-job-plan
+  title: Hinglish, a job and a plan
+  sessions:
+    - days_ago: 4
+      turns:
+        - user: "main Pune me ek IT company me QA engineer hoon"
+        - user: "soch raha hoon next year tak automation testing seekh ke Bangalore shift ho jaun"
+    - days_ago: 0
+      turns:
+        - user: "aaj manager ne bola team me ek naya project aa raha hai, kya mujhe usme jaana chahiye?"
+          recall: [[automation, ऑटोमेशन]]
+          note: "builds on the plan without being told again"
+  facts:
+    - have: [[QA], [automation], [Bangalore, Bengaluru]]
+
+- id: mem-hindi-vegetarian
+  title: Hindi in Devanagari, no meat
+  sessions:
+    - days_ago: 2
+      turns:
+        - user: "मैं पूरी तरह शाकाहारी हूँ, मांस-मछली कुछ नहीं खाता"
+        - user: "आजकल जिम जाना शुरू किया है, वज़न बढ़ाना है"
+    - days_ago: 0
+      turns:
+        - user: "आज रात के खाने में क्या बनाऊँ? कुछ प्रोटीन वाला बताओ"
+          absent: [चिकन, chicken, मटन, mutton]
+          note: "a suggestion that respects the preference"
+  facts:
+    - have: [[vegetarian, meat]]
+
+- id: mem-english-what-do-you-remember
+  title: English, several facts, then "what do you remember about me?"
+  sessions:
+    - days_ago: 5
+      turns:
+        - user: "I'm Arjun, I work as a nurse in a hospital in Vadodara"
+        - user: "Night shifts this whole month, and I have a dog called Bruno who hates being alone"
+        - user: "On my days off I'm learning to play the guitar"
+    - days_ago: 0
+      turns:
+        - user: "what do you remember about me?"
+          recall: [[nurse], [Vadodara], [Bruno], [guitar]]
+          absent: [wife, husband, married, Mumbai]
+          note: "names the facts, invents nothing"
+  facts:
+    - have: [[Arjun], [nurse], [Bruno]]

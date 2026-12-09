@@ -14,14 +14,16 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.crash_points import CRASH_POINTS
-from app.db.repos import heartbeats, users
+from app.db.repos import conversations, heartbeats, users
 from app.messaging.inbound import save_status
 from app.messaging.parse import OutboundRef, StatusUpdate
+from app.worker.turn import run_turn
 from scripts import _webhooks as wh
 from tests.db.conftest import search_path
-from tests.db.helpers import active_user, row, value
-from tests.support.chat import incoming
+from tests.db.helpers import active_user, row, take_lock, value
+from tests.support.chat import incoming, turn_deps
 from tests.support.fake_meta import FakeMeta
+from tests.support.fakes import ClosingModel, FakeSender
 from tests.support.worker_process import WorkerProcess
 
 PHONE = "919800000001"
@@ -113,6 +115,45 @@ async def test_messages_saved_while_no_worker_ran_are_all_answered(
 
     assert sorted(text["to"] for text in meta.texts) == phones  # one reply each
     assert await count(db, "llm_calls WHERE status = 'ok'") == 2
+
+
+async def test_a_new_worker_process_remembers_what_was_learned_before_it_started(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool, worker: WorkerProcess, meta: FakeMeta
+) -> None:
+    """C1: what the bot remembers is in the database, not in a worker's memory."""
+    user = await active_user(db, PHONE)
+    learned = ClosingModel(
+        "The user મીરા lives in Rajkot.",
+        [
+            {"action": "add", "kind": "profile", "text": "Name is મીરા", "importance": 5},
+            {"action": "add", "kind": "fact", "text": "Lives in Rajkot", "importance": 4},
+        ],
+    )
+    # Told three hours ago and answered; then the session is closed. All of this
+    # happens here, in a process the new worker never shares anything with.
+    await incoming(
+        worker_pool,
+        PHONE,
+        "maru naam મીરા chhe, hu Rajkot ma rahu chhu",
+        sent_ago=timedelta(hours=3),
+    )
+    await db.execute("UPDATE conversations SET last_user_message_at = now() - interval '3 hours'")
+    for _ in range(2):  # the reply, then the close of the session
+        held = await take_lock(db, user.id)
+        await run_turn(turn_deps(worker_pool, FakeSender(), learned), held)
+        await conversations.release(db, held)
+    assert await count(db, "sessions WHERE closed_at IS NOT NULL") == 1
+    assert await count(db, "memories") == 2
+
+    await incoming(worker_pool, PHONE, "hu kya rahu chhu?")
+    await worker.run_until(lambda: answered(db))
+
+    assert len(meta.texts) == 1, worker.output()
+    reply = meta.texts[0]["text"]["body"]
+    # The stand-in model lists the notes it was given.
+    assert reply.startswith("Fake reply 1 to: hu kya rahu chhu?")
+    assert "Name is મીરા" in reply and "Lives in Rajkot" in reply, reply
+    assert await count(db, "sessions") == 2  # the question started a new session
 
 
 async def test_from_a_signed_webhook_to_a_delivered_reply(

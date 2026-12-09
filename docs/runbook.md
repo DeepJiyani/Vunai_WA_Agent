@@ -7,7 +7,7 @@ How to set up, run, check and recover WA_Agent on the development PC. Commands r
 1. Install Docker Desktop (start at sign-in on), `uv`, and Python 3.11 or newer.
 2. Copy `.env.example` to `.env` and fill in the Meta and Gemini values.
 3. `uv sync`
-4. `uv run python -m scripts.init_env` adds a random database password, both database URLs and an admin key if they are missing. It never prints them; read them from `.env` when needed.
+4. `uv run python -m scripts.init_env` adds a random database password, both database URLs, an admin key and `DATA_HASH_KEY` if they are missing. It never prints them; read them from `.env` when needed. The worker does not start without `DATA_HASH_KEY` (section 7).
 5. `docker compose up -d --wait` starts Postgres. The first start also creates the `wa_agent_test` database.
 6. `uv run python -m app.db.migrate` applies the migrations.
 7. `scripts\check.ps1` should end with "All checks passed."
@@ -24,6 +24,9 @@ How to set up, run, check and recover WA_Agent on the development PC. Commands r
 | Terminal chat with the bot prompt | `uv run python -m scripts.chat_cli` |
 | Invite a number / list users | `uv run python -m scripts.add_user --phone 9198XXXXXXXX` / `--list` (section 3) |
 | Post a signed test message to the local API | `uv run python -m scripts.simulate_webhook --text "kem cho" --from 9198XXXXXXXX` |
+| What the bot remembers about a user (sessions, summaries, facts) | `uv run python -m scripts.memory --phone 9198XXXXXXXX --show` |
+| Close a user's open session now instead of after 45 minutes | `uv run python -m scripts.memory --phone 9198XXXXXXXX --close-now` (the worker closes it once the user has been quiet for 2 minutes) |
+| Language evals / memory evals (real model) | `uv run python -m scripts.run_evals` (about 130 calls) / `uv run python -m scripts.run_memory_evals` (about 60 calls and 12 embeddings) |
 | Plan or report as PDF | `scripts\md_to_pdf.ps1 docs\phase_plans\phase_N.md` |
 
 Admin routes need the header `X-Admin-Key: <ADMIN_API_KEY from .env>`. Without it, `GET /api/v1/health` shows only status and version. `/docs` exists only when `DOCS_ENABLED=true` (keep it off while the tunnel runs).
@@ -42,6 +45,18 @@ Only invited numbers are served (decision D2, 8 December 2026). A message from a
 - Numbers are digits with the country code, no `+`.
 - An invited number becomes `active` with its first message.
 - `--language` only sets the language of the fixed messages (for example "limit reached"). Normal replies follow the language the user writes in.
+
+**What users can do themselves.** A command counts only when it is the whole message (any capitals, end punctuation allowed). Code answers it with a fixed text; the model never sees it.
+
+| User sends | What happens |
+|---|---|
+| `STOP` (or `stop karo`, `bandh karo`, `બંધ કરો`, `बंद करो`) | One fixed text, then status `stopped`: they are ignored like a number that was never invited. Their data stays |
+| `START` (or `shuru karo`, `શરૂ કરો`, `शुरू करो`) | A stopped user is active again and gets a "welcome back" text. From an active user it is ordinary chat |
+| `DELETE MY DATA` (or `mera data delete karo`, `મારો ડેટા ડિલીટ કરો`, ...) | A text says what will be deleted and asks for YES within 10 minutes. Anything else cancels it |
+| `YES` right after that | A last text goes out, then the user's row and every row about them are deleted. A keyed hash of the number stays in `deleted_contacts` |
+
+- `add_user --phone` keeps a stopped number stopped and says so. `--force` makes it active again.
+- `add_user --phone` refuses a number that asked for deletion. `--force` invites it again and removes its marker. Only do that when the person asks to come back.
 
 **Sending a message by hand.** `POST /api/v1/whatsapp/messages/text` (admin key needed) with `{"recipient": "9198XXXXXXXX", "message": "..."}` queues the text and answers 202. The worker sends it, so the worker must be running. The recipient must be an invited or active user (otherwise 404). If the user has not written in the last 24 hours, the message waits and goes out when they next write.
 
@@ -110,9 +125,14 @@ Message text is never written to the logs; message IDs and the last four digits 
 | A reply never reached the user | `SELECT id, kind, status, send_attempt, error FROM outbound_messages ORDER BY id DESC LIMIT 10;` Status `held`: the 24-hour window was closed, it goes out when the user writes. `failed`: Meta refused it (`error` has Meta's code). `unknown`: it could not be confirmed whether it arrived |
 | Worker log says "could not connect" for sends | No internet, or Meta unreachable. The reply is retried after 5, 15, 45 and 135 seconds, then marked `failed` |
 | Model calls look too many | `SELECT purpose, status, count(*) FROM llm_calls WHERE started_at > now() - interval '1 day' GROUP BY 1, 2;` |
+| Worker says `DATA_HASH_KEY` is missing or too short | Run `uv run python -m scripts.init_env`. Never replace an existing key (section 7) |
+| The bot does not remember something | `scripts.memory --show`. A session is closed 45 minutes after the user's last message, and only once they have been quiet for 2 minutes; until then its messages are still in the prompt. `closed ... without a summary` gives the reason. A failed close is tried again after 2 minutes, then 10 minutes; the third failure closes it without a summary. On a used-up day it waits for the reset |
+| A user says they sent STOP and still get messages | `add_user --list` shows `stopped`? Only the exact command counts; "please stop" is chat, and the bot then tells them the exact word |
 
 ## 7. Data and the Postgres container
 
 - All data lives in the Docker volume `wa_agent_pgdata`. Recreating the container (Docker sometimes does this after a compose change) keeps the data.
 - `docker compose down` keeps the data. **`docker compose down -v` deletes it.** Never use `-v` on the real database.
 - Backups and restore drills start in Phase 11.
+- **Retention.** Daily housekeeping deletes messages older than `MESSAGE_RETENTION_DAYS` (90) once their session is closed, with their inbox entries and send records, and old fixed texts. Summaries and facts stay until the user deletes their data.
+- **`DATA_HASH_KEY`** makes the deletion markers. If it changes, old markers no longer match any number, so `add_user` would invite a deleted number without a warning. Keep it with the backups of `.env`, and never replace it.

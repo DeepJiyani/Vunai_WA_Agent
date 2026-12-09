@@ -144,3 +144,10 @@ scripts\check.ps1
 ```
 
 Runs ruff, the format check, pyright and every test. Unit and route tests use mocked APIs and need no keys; the database tests in `tests/db/` run against the `wa_agent_test` database in Docker, each in a throwaway schema. They include crash tests that start the real worker as a separate process against a stand-in Meta server.
+
+Two eval sets use the real model and count against its daily calls (see [LLM Limits](docs/llm_limits.md)):
+
+```powershell
+uv run python -m scripts.run_evals            # language and style: 44 conversations
+uv run python -m scripts.run_memory_evals     # memory across sessions: 10 scenarios
+```
