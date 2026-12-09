@@ -21,12 +21,15 @@ How to set up, run, check and recover WA_Agent on the development PC. Commands r
 | Migration status / apply | `uv run python -m app.db.migrate --status` / `uv run python -m app.db.migrate` |
 | New migration | Add `app/db/migrations/NNN_name.sql` with the next number. Never edit a file that has been applied |
 | Gemini capability check | `uv run python -m scripts.llm_smoke --model <id>` (about 8 calls) |
-| Terminal chat with the bot prompt | `uv run python -m scripts.chat_cli` |
+| Terminal chat with the bot prompt | `uv run python -m scripts.chat_cli`; with the tools as on WhatsApp: `--agent` (a throwaway schema of the test database; the tool calls are shown under each reply) |
 | Invite a number / list users | `uv run python -m scripts.add_user --phone 9198XXXXXXXX` / `--list` (section 3) |
 | Post a signed test message to the local API | `uv run python -m scripts.simulate_webhook --text "kem cho" --from 9198XXXXXXXX` |
 | What the bot remembers about a user (sessions, summaries, facts) | `uv run python -m scripts.memory --phone 9198XXXXXXXX --show` |
 | Close a user's open session now instead of after 45 minutes | `uv run python -m scripts.memory --phone 9198XXXXXXXX --close-now` (the worker closes it once the user has been quiet for 2 minutes) |
-| Language evals / memory evals (real model) | `uv run python -m scripts.run_evals` (about 130 calls) / `uv run python -m scripts.run_memory_evals` (about 60 calls and 12 embeddings) |
+| Language evals / memory evals (real model) | `uv run python -m scripts.run_evals` (about 130 calls; through the agent loop with the tools, `--no-tools` without) / `uv run python -m scripts.run_memory_evals` (about 60 calls and 12 embeddings) |
+| Agent evals: which tools the model uses (real model) | `uv run python -m scripts.run_agent_evals` (30 scenarios, about 80 calls; `--scenario ID ...` for some, `--resume` to continue) |
+| Rerun evals without new calls for unchanged requests | add `--cache` to `run_evals` or `run_agent_evals` (answers kept in `evals/cache`) |
+| What the agent did for a user (tool calls) | `SELECT r.id, r.status, r.digest, c.name, c.status FROM agent_runs r LEFT JOIN tool_calls c ON c.run_id = r.id WHERE r.user_id = <id> ORDER BY r.id DESC, c.step, c.position LIMIT 20;` |
 | Plan or report as PDF | `scripts\md_to_pdf.ps1 docs\phase_plans\phase_N.md` |
 
 Admin routes need the header `X-Admin-Key: <ADMIN_API_KEY from .env>`. Without it, `GET /api/v1/health` shows only status and version. `/docs` exists only when `DOCS_ENABLED=true` (keep it off while the tunnel runs).
@@ -129,11 +132,14 @@ Message text is never written to the logs; message IDs and the last four digits 
 | Worker says `DATA_HASH_KEY` is missing or too short | Run `uv run python -m scripts.init_env`. Never replace an existing key (section 7) |
 | The bot does not remember something | `scripts.memory --show`. A session is closed 45 minutes after the user's last message, and only once they have been quiet for 2 minutes; until then its messages are still in the prompt. `closed ... without a summary` gives the reason. A failed close is tried again after 2 minutes, then 10 minutes; the third failure closes it without a summary. On a used-up day it waits for the reset |
 | A user says they sent STOP and still get messages | `add_user --list` shows `stopped`? Only the exact command counts; "please stop" is chat, and the bot then tells them the exact word |
+| The bot says it saved or forgot something | Check the journal (section 2, "What the agent did"). Each tool call has one row: `done`, `failed` (nothing happened, `error_code` says why), or `rejected` (code refused it). The arguments are kept only redacted (for `remember`: kind and length, never the text) |
+| Users get "this needed too many steps" or "this took too long" | A run hit 8 model calls or 90 seconds of work (`AGENT_MAX_MODEL_CALLS`, `AGENT_MAX_WORK_SECONDS`). The text lists what was done before it stopped. `agent_runs.status` is `step_limit` or `time_limit` |
+| A worker stopped in the middle of a tool run | Nothing to do: the next turn carries the run on from the journal, runs no tool twice and sends one reply. An open run shows as `status = 'running'` in `agent_runs` |
 
 ## 7. Data and the Postgres container
 
 - All data lives in the Docker volume `wa_agent_pgdata`. Recreating the container (Docker sometimes does this after a compose change) keeps the data.
 - `docker compose down` keeps the data. **`docker compose down -v` deletes it.** Never use `-v` on the real database.
 - Backups and restore drills start in Phase 11.
-- **Retention.** Daily housekeeping deletes messages older than `MESSAGE_RETENTION_DAYS` (90) once their session is closed, with their inbox entries and send records, and old fixed texts. Summaries and facts stay until the user deletes their data.
+- **Retention.** Daily housekeeping deletes messages older than `MESSAGE_RETENTION_DAYS` (90) once their session is closed, with their inbox entries and send records, and old fixed texts, and finished agent runs with their tool calls after the same 90 days. Summaries and facts stay until the user deletes their data or asks the bot to forget one.
 - **`DATA_HASH_KEY`** makes the deletion markers. If it changes, old markers no longer match any number, so `add_user` would invite a deleted number without a warning. Keep it with the backups of `.env`, and never replace it.

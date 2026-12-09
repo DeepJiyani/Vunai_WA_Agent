@@ -308,9 +308,28 @@ Each step ends with `scripts\check.ps1` green and one local commit (the Phase 2 
 | A 90-second run and the 60-second lock | The keeper renews every 15 seconds on its own; a single tool is capped at 30 seconds |
 | Gemini 503 bursts in the middle of a run | The run stays open and resumes after 30 or 90 seconds |
 
-**Open:** whether the 6,000-token budget must rise (decided from the measurement in step 9); the wording of the fixed texts (step 6).
+**Open:** whether the 6,000-token budget must rise (decided from the measurement in step 9: it rose to 8,000, see below); the wording of the fixed texts (step 6: approved as written).
 
 **Changes against the main plan** (all minor or small): no daily cap yet (D2); earlier start, no day-by-day schedule (D3); `memories.tool_key`; five more crash points.
+
+### Changes during the build
+
+Decisions taken while building, to be confirmed at the gate:
+
+| | Decision | Why |
+|---|---|---|
+| D11 | `CONTEXT_TOKEN_BUDGET` goes from 6,000 to 8,000 input tokens | Measured with Gemini's counter on 9 December: the fixed prompt is 2,793 tokens with `tools.md` (583), and the six declarations 718 on every call. Inside 6,000, with every memory part full, the recent messages would get almost nothing; with 8,000 they get about 1,900, as in Phase 2 |
+| D12 | `remember` is only for explicit requests ("remember that ..."); facts the user only mentions are learned by the session close, as in Phase 2 | On the real model, implied facts were saved only sometimes, and once the reply said "noted" without the call: a false claim. The close already learns these facts. The three "implied" scenarios check instead that nothing is saved by a tool and nothing is claimed |
+
+Notes by step:
+
+- **Step 6.** The fixed texts and report lines were approved as written. A report line names its action and detail; code writes it in the user's language.
+- **Step 7.** A run that never asked for a tool is dropped and opened again with every message that waits, so a message sent during an overload is still answered together with the first one (the Phase 2 behaviour). A run that did ask for a tool keeps its frozen prompt and its own messages. The journal keeps the model's turn together with the raw arguments of its calls; both are emptied when the run finishes (D7).
+- **Step 8.** `set_language` changes the language of the fixed texts from the next turn on, not within the same turn. The embeddings of facts saved in a turn are made right after the reply is sent; the helper moved from the session close to `app/memory/embedder.py`.
+- **Step 9.** `list_known` shows at most 30 facts and one tool result may use at most 600 estimated tokens, so the results fit their share of the budget (800). `memory.md` lost "You cannot erase a note yourself" and gained "What your tools did earlier in this conversation".
+- **Step 10.** The number check compares times on a 12-hour clock, so "21:05" and "9:05" agree. A reply still wrong after the second try gets the tools' own values added after it, in brackets.
+- **Step 12, prompt tuning on the real model** (about 100 calls in six small runs). Found and fixed: the bot said "maine save kar liya" when the user asked it to say so without saving; a gendered verb about itself after `forget` ("भूल गई"); and replies in the wrong language or script caused by example phrases in `tools.md` (English users got Gujlish). `tools.md` now has no Hindi or Gujarati example phrases, and says that tools never change the language rules. "What do you know about me" may be answered from the notes already in the prompt; those turns check that the reply names the facts (a "says" check, shown in the report, not part of G1).
+- **Step 13.** The reply cache fixes the agent evals' clock at noon of the day when `--cache` is on; otherwise the time in the prompt would make every request new.
 
 ## 10. Done when (the gate)
 

@@ -45,9 +45,11 @@ The daily limit resets at midnight Pacific time, which is 1:30 PM in India (12:3
 | `chat` | A reply | |
 | `memory` | Fold of a long session (1 call), close of a session (2 calls: summary and facts) | 2 |
 | `embed` | Facts after a close (1 call for all of them), a message when the facts no longer all fit, housekeeping | (its own model) |
-| `eval` | Language and memory evals | 2 |
+| `eval` | Language, memory and agent evals | 2 |
 
 A normal session costs its replies plus 2 utility calls and 1 embedding when it closes. A user with few facts needs no embedding call per message: all their facts fit in the prompt.
+
+**Calls of a reply (Phase 3).** Plain chat is still one call. A reply that uses a tool takes one more call per round of tools: "remember this" or "what time is it" is 2 calls, "forget that" usually 3 (find the fact, delete it, reply). A run never takes more than 8 calls (the eighth without tools); a reply whose numbers came from nowhere is written again once, which counts among the 8. Every call declares the six tools: 718 input tokens as Gemini counts them (9 December 2026), so the chat budget went from 6,000 to 8,000 input tokens.
 
 ## 3. Smoke test results
 
@@ -89,4 +91,6 @@ Estimates, against the agent model's 500 calls a day (less whatever development 
 | Phase 8 | 40 fixture tasks at a median of 15 calls (600), 10 real sites (150) | about 750, 2 days or more |
 | Phase 9 | 40 fixture tasks (about 700), 5 real flows (about 100) | about 800, 2 days or more |
 
-Reruns reuse saved model replies when the prompt has not changed (from Phase 3), which cuts repeat runs to the changed cases only.
+Reruns can reuse saved model replies (`--cache` on `scripts.run_evals` and `scripts.run_agent_evals`, from Phase 3): a request seen before, with the same prompt, messages, tools and settings, is answered from `evals/cache` without a call. Gate runs of changed code run without it.
+
+**Phase 3, measured on 9 December 2026:** an agent eval scenario took 2 to 4 calls; the six-scenario test runs during the prompt tuning used about 100 calls in all. The language evals now go through the agent loop with the tools declared; a conversation that uses no tool costs what it did before.

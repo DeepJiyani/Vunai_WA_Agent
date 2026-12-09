@@ -45,9 +45,13 @@ This document describes the layered architecture, module responsibilities, data 
 │   ├── memory/                      # sessions.py, summarizer.py (fold, summary),
 │   │                                #   extractor.py (facts), close.py, embedder.py,
 │   │                                #   retrieval.py, json_call.py, prompts/
+│   ├── agent/                       # registry.py (Tool, ToolOutput), policy.py, loop.py,
+│   │                                #   journal.py (in memory), db_journal.py, digest.py,
+│   │                                #   number_check.py, tools/ (memory, language, clock)
 │   ├── worker/                      # chat_worker.py (claim loop), turn.py (one turn),
-│   │                                #   command_turn.py, session_work.py (fold, close),
-│   │                                #   lock.py, wakeup.py, model_call.py, supervisor.py
+│   │                                #   agent_turn.py (the run of a turn), command_turn.py,
+│   │                                #   session_work.py (fold, close), lock.py, wakeup.py,
+│   │                                #   model_call.py, supervisor.py
 │   ├── scheduler/                   # jobs_loop.py, handlers.py (housekeeping: model-call
 │   │                                #   records, retention, missing embeddings)
 │   ├── core/
@@ -86,8 +90,9 @@ This document describes the layered architecture, module responsibilities, data 
 │   │       └── whatsapp.py          # GET/POST /api/v1/whatsapp/webhook, POST /messages/text
 │   └── utils/
 │       └── helpers.py               # Phone number E.164 normalization and secret masking
-├── evals/                           # Language evals (scenarios, checks, LLM judge) and
-│                                    #   memory evals (memory/*.yaml, memory_runner.py)
+├── evals/                           # Language evals (scenarios, checks, LLM judge), memory
+│                                    #   evals (memory/*.yaml), agent evals (agent/*.yaml),
+│                                    #   reply_cache.py
 ├── scripts/                         # check.ps1, dev.ps1, CLI tools
 └── tests/
     ├── conftest.py                  # mock settings, a fresh app per test, ADMIN_HEADERS
@@ -153,7 +158,7 @@ Two processes share one Postgres database. The **API** only saves what Meta send
 The detailed design is in [the Phase 2 plan](phase_plans/phase_2.md), section 3. All of it runs in the worker, under the user's lock.
 
 1. **Sessions** (`app/memory/sessions.py`). A turn gives the user's new messages their session; a gap of 45 minutes starts a new one. The reply joins the session of what it answers.
-2. **The prompt** (`app/bot/context.py`). A chat call has a budget of 6,000 input tokens. A "what you remember" block comes before "THIS TURN": the profile facts, the facts that may matter now, the summary of the previous session with how long ago it was, and the running notes of a long session. The rest of the budget goes to the newest messages.
+2. **The prompt** (`app/bot/context.py`). A chat call has a budget of 6,000 input tokens (8,000 since Phase 3, for the tools). A "what you remember" block comes before "THIS TURN": the profile facts, the facts that may matter now, the summary of the previous session with how long ago it was, and the running notes of a long session. The rest of the budget goes to the newest messages.
 3. **Fold.** When the session's older turns no longer fit, one call after the reply folds them into the running notes (at most 180 words). The newest turns stay as they were written.
 4. **Close** (`app/worker/session_work.py`, `app/memory/close.py`). The claim query also finds sessions that are due, once the user has been quiet for 2 minutes; waiting messages always come first. Two calls run at the same time: a summary that sees both sides, and a fact extractor that sees only what the user wrote. Code checks every fact (no long numbers, no fact it was not shown, at most 8 new, at most 300 per user). One fenced transaction saves the summary, the facts and `closed_at`. A failed close is tried again after 2 minutes and 10 minutes; the third failure closes the session without a summary.
 5. **Embeddings and recall** (`app/memory/embedder.py`, `retrieval.py`). New and changed facts are embedded right after the close, 768 dimensions in one request. A reply gets every profile fact, and all other facts while they fit; beyond that the 8 closest to the message above a similarity of 0.60, or a search by words when the embedding call fails or is slow.
@@ -161,3 +166,21 @@ The detailed design is in [the Phase 2 plan](phase_plans/phase_2.md), section 3.
 7. **Retention** (`app/scheduler/handlers.py`). Daily housekeeping deletes messages of closed sessions after 90 days, and embeds facts that have no vector of the current model.
 
 Summaries, facts and message text are never logged: only IDs and counts.
+
+---
+
+## 7. The agent: tools, run and journal (Phase 3)
+
+The detailed design is in [the Phase 3 plan](phase_plans/phase_3.md), section 3. Every model reply of a turn is now an **agent run** (`app/worker/agent_turn.py`, `app/agent/loop.py`); plain chat is a run of one call.
+
+1. **A run opens** with its prompt frozen in `agent_runs.prompt`: the history, the memory block, the notes for the turn. A turn that stopped in the middle carries on with the same prompt and only the messages it began with. A run that never asked for a tool is dropped and opened again with every message that waits.
+2. **The model may ask for tools.** The declarations come from the registry (`app/agent/registry.py`); `tools.md` in the fixed prompt says when to use them. The model's turn (with Gemini's thought signature) and one `tool_calls` row per call are written in one fenced transaction **before** any tool runs.
+3. **Code checks each call:** the tool exists, its arguments fit its model, and the policy allows it (`app/agent/policy.py`: READ and WRITE run; IRREVERSIBLE is refused until approvals exist in Phase 6). A refused call is written down as `rejected` and the reason goes back to the model.
+4. **Calls run one after another.** A READ runs with a timeout. A WRITE of ours (`transactional`) runs inside the fenced transaction that marks its row `done`, so its effect and its record cannot differ. An outside WRITE (from Phase 4) will be marked `started` first and looked up by its key after a crash.
+5. **The results go back** as function responses, until the model writes text. Limits: 8 model calls (the last with the tools off), 90 seconds of working time (the next call is the last when less than 20 are left; with none, a fixed text plus a report of what was done).
+6. **The number check** (`app/agent/number_check.py`): after a tool, every time, amount and ID in the reply must come from a tool result, the conversation or the memory block. A reply that fails is written again once; then code adds the tools' own values.
+7. **The run closes** in the transaction that saves the draft, with a digest by code ("Saved fact 12: Lives in Surat"). The next turns of the session see the last three digests under "What your tools did earlier"; the session close reads them, and never stores again a fact the user had forgotten. The model's turns and the tools' results are emptied; the audit row keeps only redacted arguments.
+
+**The tools of Phase 3** (`app/agent/tools/`): `remember` (explicit requests only, with the extractor's checks), `forget` (by ID, at once), `recall_memory`, `list_known`, `set_language` (column and preference fact together), `current_time`.
+
+**Crash recovery.** Five crash points cover a run (`after_run_open`, `after_tool_request`, `after_journal`, `in_write_tool`, `after_tool`); the test kills the real worker at each of the nine points during a scripted `remember` run and finds one fact, one finished call and one reply.
