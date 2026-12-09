@@ -249,3 +249,24 @@ async def test_finish_only_closes_a_reserved_row(db: asyncpg.Connection) -> None
     await llm_calls.finish(db, call_id, status="failed", latency_ms=99, error_code="late")
     call = await row(db, "SELECT status, latency_ms FROM llm_calls WHERE id = $1", call_id)
     assert (call["status"], call["latency_ms"]) == ("ok", 10)
+
+
+async def test_a_new_key_sets_the_days_calls_aside_and_keeps_them_as_records(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    shared = limiter(worker_pool, per_day=10)
+    await add_calls(db, 10, ago=timedelta(minutes=5))
+    await add_calls(db, 1, ago=timedelta(minutes=5), status="failed", error_code="quota_day")
+    await add_calls(db, 3, ago=timedelta(days=2))  # an earlier quota day
+    assert isinstance(await shared.try_acquire(MODEL, "chat"), DayFull)
+
+    day_start, _ = quota_day(await llm_calls.database_time(db))
+    assert await llm_calls.set_aside(db, since=day_start) == {MODEL: 11}
+    assert await llm_calls.set_aside(db, since=day_start) == {}  # once is enough
+
+    assert isinstance(await shared.try_acquire(MODEL, "chat"), int)
+    names = await db.fetch("SELECT model, count(*) AS n FROM llm_calls GROUP BY 1 ORDER BY 1")
+    assert [(r["model"], r["n"]) for r in names] == [
+        (MODEL, 4),  # the earlier day, and the call just taken
+        (MODEL + llm_calls.EARLIER_KEY, 11),
+    ]

@@ -132,3 +132,26 @@ async def delete_older_than(conn: Connection, *, days: int) -> int:
         "DELETE FROM llm_calls WHERE started_at < now() - make_interval(days => $1)", days
     )
     return int(result.split()[-1])
+
+
+EARLIER_KEY = " (earlier key)"
+
+
+async def set_aside(conn: Connection, *, since: datetime) -> dict[str, int]:
+    """The API key was replaced: calls since ``since`` no longer count against a
+    model's limits. They stay as records, under the model name with ``EARLIER_KEY``
+    appended. Returns how many calls of each model were set aside."""
+    rows = await conn.fetch(
+        """
+        UPDATE llm_calls SET model = model || $2
+        WHERE started_at >= $1 AND right(model, length($2)) <> $2
+        RETURNING model
+        """,
+        since,
+        EARLIER_KEY,
+    )
+    counts: dict[str, int] = {}
+    for row in rows:
+        model = row["model"].removesuffix(EARLIER_KEY)
+        counts[model] = counts.get(model, 0) + 1
+    return counts
