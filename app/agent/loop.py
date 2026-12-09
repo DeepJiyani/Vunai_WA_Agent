@@ -38,6 +38,7 @@ from app.agent.registry import (
 )
 from app.bot.reply import BotReply
 from app.bot.tokens import estimate_tokens
+from app.core import crash_points
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos.conversations import LockLost
@@ -182,8 +183,10 @@ class AgentLoop:
                 )
 
             assert result.model_turn is not None, "an answer with tool calls keeps its turn"
+            crash_points.reached("after_tool_request")
             calls = [self._check(call) for call in result.tool_calls]
             step = await self._journal.add_step(result.model_turn, calls, work_ms=spent)
+            crash_points.reached("after_journal")
             self._steps.append(step)
             await self._run_calls(step)
 
@@ -234,12 +237,14 @@ class AgentLoop:
 
             async def effect(conn: Connection) -> Outcome:
                 output = await asyncio.wait_for(tool.apply(conn, ctx, args), timeout)
+                crash_points.reached("in_write_tool")  # done, not committed
                 return _done(tool, output)  # too large: raises, and the effect rolls back
 
             try:
                 await self._journal.apply(call, effect, elapsed_ms=lambda: self._ms_since(started))
                 self._work_ms += self._ms_since(started)
                 self._log(call)
+                crash_points.reached("after_tool")
                 return
             except LockLost:
                 raise
@@ -280,6 +285,7 @@ class AgentLoop:
         await self._journal.settle(call, outcome, work_ms=spent)
         self._work_ms += spent
         self._log(call)
+        crash_points.reached("after_tool")
 
     # -- the end of a run --------------------------------------------------------------
 

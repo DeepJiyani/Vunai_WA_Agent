@@ -9,8 +9,22 @@ import os
 import sys
 from typing import Literal, get_args
 
-CrashPoint = Literal["after_llm", "after_draft", "after_sending", "after_accept"]
+CrashPoint = Literal[
+    # Any turn with a model reply.
+    "after_llm",
+    "after_draft",
+    "after_sending",
+    "after_accept",
+    # An agent run (Phase 3): reached only by a turn whose model asks for a tool,
+    # except after_run_open, which every model reply passes.
+    "after_run_open",
+    "after_tool_request",
+    "after_journal",
+    "in_write_tool",
+    "after_tool",
+]
 CRASH_POINTS: tuple[str, ...] = get_args(CrashPoint)
+REPLY_POINTS = ("after_run_open", "after_llm", "after_draft", "after_sending", "after_accept")
 CRASH_EXIT_CODE = 70
 
 _armed: str | None = None

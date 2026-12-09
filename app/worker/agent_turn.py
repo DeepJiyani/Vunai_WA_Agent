@@ -21,6 +21,7 @@ from app.agent.tools import CHANGE_FACTS
 from app.bot import context
 from app.bot.prompt_loader import format_now
 from app.bot.reply import BotReply, generate_reply
+from app.core import crash_points
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
@@ -149,6 +150,7 @@ async def model_reply(
                 event_ids=event_ids,
                 prompt=prompt.to_json(),
             )
+        crash_points.reached("after_run_open")
 
     client = model_call.chat_client(deps.model, deps.limiter, user.id)
     specs = deps.registry.specs() or None

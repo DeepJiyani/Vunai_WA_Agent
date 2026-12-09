@@ -24,10 +24,12 @@ class WorkerProcess:
     database_url: str  # with ?search_path=<the test's schema>,public
     meta_url: str
     log_file: Path
+    script: Path | None = None  # the fake model's answers by step (FAKE_LLM_SCRIPT)
 
     def _env(self) -> dict[str, str]:
         return {
             **os.environ,
+            "FAKE_LLM_SCRIPT": str(self.script) if self.script else "",
             "ENVIRONMENT": "development",
             "DATABASE_URL": self.database_url,
             "LLM_PROVIDER": "fake",

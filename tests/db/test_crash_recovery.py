@@ -5,6 +5,7 @@ The worker talks HTTP to a stand-in Meta server, so "exactly one reply" is count
 where it matters: in what Meta was sent.
 """
 
+import json
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ import asyncpg
 import pytest
 from httpx import AsyncClient
 
-from app.core.crash_points import CRASH_POINTS
+from app.core.crash_points import CRASH_POINTS, REPLY_POINTS
 from app.db.repos import conversations, heartbeats, users
 from app.messaging.inbound import save_status
 from app.messaging.parse import OutboundRef, StatusUpdate
@@ -59,7 +60,40 @@ async def answered(db: asyncpg.Connection) -> bool:
     )
 
 
-@pytest.mark.parametrize("point", CRASH_POINTS)
+async def while_down(
+    point: str, db: asyncpg.Connection, pool: asyncpg.Pool, meta: FakeMeta
+) -> None:
+    """What happens outside the worker while it is down after dying at ``point``."""
+    assert len(meta.texts) == (1 if point == "after_accept" else 0)
+    if point == "after_accept":
+        # Meta has the message; its status update arrives while the worker is down.
+        sent = meta.texts[0]
+        status = StatusUpdate(
+            wa_message_id=sent["id"],
+            status="sent",
+            timestamp=datetime.now(UTC),
+            ref=OutboundRef.decode(sent["biz_opaque_callback_data"]),
+        )
+        assert await save_status(pool, status) == "sent"
+    if point == "after_sending":
+        # Nothing reached Meta. The grace period passes without a status update,
+        # although the API was up the whole time to receive one.
+        await heartbeats.beat(db, "api", datetime.now(UTC) - timedelta(hours=1))
+        await db.execute("UPDATE outbound_messages SET check_after = now()")
+
+
+async def one_reply_sent(
+    point: str, db: asyncpg.Connection, meta: FakeMeta, worker: WorkerProcess
+) -> None:
+    assert len(meta.texts) == 1, worker.output()
+    assert meta.texts[0]["to"] == PHONE
+    reply = await row(db, "SELECT status, send_attempt, kind FROM outbound_messages")
+    assert await count(db, "outbound_messages") == 1
+    assert reply["status"] == "sent" and reply["kind"] == "reply"
+    assert reply["send_attempt"] == (2 if point == "after_sending" else 1)
+
+
+@pytest.mark.parametrize("point", REPLY_POINTS)
 async def test_a_crash_at_any_point_still_gives_exactly_one_reply(
     point: str,
     db: asyncpg.Connection,
@@ -71,35 +105,51 @@ async def test_a_crash_at_any_point_still_gives_exactly_one_reply(
     await incoming(worker_pool, PHONE, "kem cho")
 
     await worker.crash_at(point)
-
-    reached_meta = point == "after_accept"
-    assert len(meta.texts) == (1 if reached_meta else 0)
-    if point == "after_accept":
-        # Meta has the message; its status update arrives while the worker is down.
-        sent = meta.texts[0]
-        status = StatusUpdate(
-            wa_message_id=sent["id"],
-            status="sent",
-            timestamp=datetime.now(UTC),
-            ref=OutboundRef.decode(sent["biz_opaque_callback_data"]),
-        )
-        assert await save_status(worker_pool, status) == "sent"
-    if point == "after_sending":
-        # Nothing reached Meta. The grace period passes without a status update,
-        # although the API was up the whole time to receive one.
-        await heartbeats.beat(db, "api", datetime.now(UTC) - timedelta(hours=1))
-        await db.execute("UPDATE outbound_messages SET check_after = now()")
-
+    await while_down(point, db, worker_pool, meta)
     await worker.run_until(lambda: answered(db), then_seconds=2)
 
-    assert len(meta.texts) == 1, worker.output()
-    assert meta.texts[0]["to"] == PHONE
-    reply = await row(db, "SELECT status, send_attempt, kind FROM outbound_messages")
-    assert await count(db, "outbound_messages") == 1
-    assert reply["status"] == "sent" and reply["kind"] == "reply"
-    assert reply["send_attempt"] == (2 if point == "after_sending" else 1)
-    # Only a crash before the reply was saved costs a second model call.
+    await one_reply_sent(point, db, meta, worker)
+    # Only a crash after the model answered and before the reply was saved costs a
+    # second model call.
     assert await count(db, "llm_calls") == (2 if point == "after_llm" else 1)
+    assert await value(db, "SELECT status FROM agent_runs") == "done"
+
+
+REMEMBER_SCRIPT = [
+    {"calls": [{"name": "remember", "args": {"text": "Lives in Surat", "kind": "profile"}}]},
+    {"text": "Noted, you live in Surat."},
+]
+
+
+@pytest.mark.parametrize("point", CRASH_POINTS)
+async def test_a_crash_anywhere_in_a_tool_run_saves_the_fact_once_and_replies_once(
+    point: str,
+    db: asyncpg.Connection,
+    worker_pool: asyncpg.Pool,
+    worker: WorkerProcess,
+    meta: FakeMeta,
+    tmp_path: Path,
+) -> None:
+    """C1 for Phase 3: the real worker dies at each point of a scripted run."""
+    script = tmp_path / "script.json"
+    script.write_text(json.dumps(REMEMBER_SCRIPT), encoding="utf-8")
+    worker.script = script
+    user = await active_user(db, PHONE)
+    await incoming(worker_pool, PHONE, "remember that I live in Surat")
+
+    await worker.crash_at(point)
+    await while_down(point, db, worker_pool, meta)
+    await worker.run_until(lambda: answered(db), then_seconds=2)
+
+    await one_reply_sent(point, db, meta, worker)
+    assert meta.texts[0]["text"]["body"] == "Noted, you live in Surat."
+    facts = await db.fetch("SELECT text FROM memories WHERE user_id = $1", user.id)
+    assert [f["text"] for f in facts] == ["Lives in Surat"]
+    calls = await db.fetch("SELECT name, status FROM tool_calls")
+    assert [tuple(c) for c in calls] == [("remember", "done")]
+    run = await row(db, "SELECT status, digest FROM agent_runs")
+    assert run["status"] == "done" and run["digest"].endswith("Lives in Surat")
+    assert await count(db, "agent_runs") == 1
 
 
 async def test_messages_saved_while_no_worker_ran_are_all_answered(
