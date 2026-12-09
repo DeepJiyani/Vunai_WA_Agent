@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import asyncpg
 
+from app.agent.tools import default_registry
 from app.bot.prompt_loader import load_prompt
 from app.core.config import Settings
 from app.integrations.base import BaseAIClient
@@ -83,6 +84,7 @@ def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> Tu
         session_gap=timedelta(minutes=45),
         late_reply_minutes=15,
         doubt_grace_seconds=120,
+        registry=default_registry(),
     )
 
 

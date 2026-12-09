@@ -19,6 +19,8 @@ from datetime import timedelta
 
 import asyncpg
 
+from app.agent.loop import Limits
+from app.agent.tools import default_registry
 from app.bot.prompt_loader import load_prompt
 from app.core import crash_points
 from app.core.config import Settings, get_settings
@@ -80,6 +82,11 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> Tur
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
+        registry=default_registry(),
+        agent_limits=Limits(
+            max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
+            max_work_s=settings.AGENT_MAX_WORK_SECONDS,
+        ),
     )
 
 

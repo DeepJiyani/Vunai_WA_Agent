@@ -78,6 +78,15 @@ async def open_for(conn: Connection, user_id: int) -> AgentRun | None:
     return _run(row) if row else None
 
 
+async def drop_if_empty(conn: Connection, run_id: int) -> bool:
+    """Delete an open run that never asked for a tool: it holds nothing worth keeping,
+    and a new run can then answer every message that waits now."""
+    result = await conn.execute(
+        "DELETE FROM agent_runs WHERE id = $1 AND status = 'running' AND turns = '[]'", run_id
+    )
+    return result == "DELETE 1"
+
+
 async def record_call(
     conn: Connection, run_id: int, *, work_ms: int, turn: dict[str, Any] | None = None
 ) -> int:

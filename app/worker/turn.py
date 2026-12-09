@@ -15,36 +15,29 @@ from typing import Protocol
 
 import asyncpg
 
+from app.agent.loop import Limits
+from app.agent.registry import Registry
 from app.bot import context
 from app.bot.prompt_loader import PromptBundle
-from app.bot.reply import generate_reply
 from app.core import crash_points
-from app.core.exceptions import AppException
 from app.core.logging import get_logger
-from app.db.repos import conversations, events, messages, outbound, sessions, users
+from app.db.repos import agent_runs, conversations, events, messages, outbound, users
 from app.db.repos.conversations import Claim
 from app.db.repos.messages import Inbound
 from app.db.repos.outbound import Kind
-from app.db.repos.sessions import Session
-from app.db.repos.users import User
 from app.integrations.base import BaseAIClient
-from app.integrations.llm_limiter import DailyLimitReached, LlmLimiter, quota_day
-from app.integrations.throttle import DailyQuotaExhausted
+from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.whatsapp_client import SendOutcome
-from app.memory import retrieval
 from app.memory.embedder import Embedder
 from app.memory.sessions import attach_messages
-from app.messaging import commands, fallbacks
+from app.messaging import fallbacks
 from app.messaging.outbound import Outbox
-from app.worker import command_turn, model_call, session_work
+from app.worker import agent_turn, command_turn, session_work
 
 logger = get_logger("worker.turn")
 
 MAX_EVENTS = 20  # handled in one turn; the rest wait for the next
 MAX_EVENT_ATTEMPTS = 3  # turns that may start on an event before it gets the fallback
-# When the model is overloaded the turn ends without a reply and runs again: after
-# the first failed turn in 30 seconds, after the second in 90. The third is the last.
-OVERLOAD_WAITS_S = (30.0, 90.0)
 
 
 class WhatsApp(Protocol):
@@ -55,22 +48,6 @@ class WhatsApp(Protocol):
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-@dataclass(frozen=True)
-class RetryLater:
-    """The model is overloaded: keep the messages open and run the turn again."""
-
-    seconds: float
-
-
-@dataclass(frozen=True)
-class Answer:
-    """What the user gets for this turn."""
-
-    body: str
-    kind: Kind
-    history_overflowed: bool = False  # older turns did not fit: fold them after the send
 
 
 @dataclass(frozen=True)
@@ -89,6 +66,8 @@ class TurnDeps:
     session_gap: timedelta  # a longer gap between a user's messages starts a new session
     late_reply_minutes: int
     doubt_grace_seconds: int
+    registry: Registry  # the tools the model may use
+    agent_limits: Limits = Limits()
     now: Callable[[], datetime] = _utc_now
 
 
@@ -132,6 +111,9 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         if wait > 0:
             return wait  # WhatsApp cannot be reached right now: answers stay in order
         batch = await events.pending(conn, user.id, limit=MAX_EVENTS)
+        run = await agent_runs.open_for(conn, user.id)
+        if run is not None and run.turns:  # a run stopped midway answers its own messages
+            batch = [e for e in batch if e.id in run.event_ids] or batch
         event_ids = [e.id for e in batch]
         inbound: list[Inbound] = []
         session = None
@@ -159,11 +141,12 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     error: str | None = None
     kind: Kind = "fallback"
     fold_after = False
+    run_end: agent_turn.RunEnd | None = None
     if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
         # Turns on these messages keep dying: stop trying, so they cannot use up the quota.
         error = f"gave up after {MAX_EVENT_ATTEMPTS} attempts"
         logger.error("User %s: events %s %s", user.id, event_ids, error)
-        body = fallbacks.fallback_text("model_failure", language)
+        body = await agent_turn.report_after(deps, user.id, "model_failure", language)
     elif not typed:
         await deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=False)
         body = fallbacks.fallback_text("text_only", language)
@@ -171,13 +154,22 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         # The read mark and "typing" go out while the model works, not before it.
         read = asyncio.ensure_future(deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=True))
         try:
-            outcome = await _model_reply(
-                deps, user, chat, typed, language, earlier_turns, session, command.note
+            outcome = await agent_turn.model_reply(
+                deps,
+                claim,
+                user,
+                chat,
+                typed,
+                language,
+                earlier_turns,
+                session,
+                command.note,
+                event_ids,
             )
             await read
         finally:
             read.cancel()  # only matters if the turn was stopped meanwhile
-        if isinstance(outcome, RetryLater):
+        if isinstance(outcome, agent_turn.RetryLater):
             logger.warning(
                 "User %s: the model is overloaded; turn %s runs again in %.0f s",
                 user.id,
@@ -186,10 +178,18 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
             )
             return outcome.seconds  # nothing is committed: the messages stay open
         body, kind, fold_after = outcome.body, outcome.kind, outcome.history_overflowed
+        run_end = outcome.run_end
         crash_points.reached("after_llm")
 
     draft_id = await _commit(
-        deps, claim, event_ids, body=body, session_id=session_id, kind=kind, error=error
+        deps,
+        claim,
+        event_ids,
+        body=body,
+        session_id=session_id,
+        kind=kind,
+        error=error,
+        run_end=run_end,
     )
     crash_points.reached("after_draft")
     status = await outbox.send(draft_id) if draft_id is not None else "none"
@@ -206,77 +206,6 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     return 0
 
 
-async def _model_reply(
-    deps: TurnDeps,
-    user: User,
-    chat: list[Inbound],
-    typed: str,
-    language: users.Language,
-    earlier_turns: int,
-    session: Session | None,
-    command_note: str | None,
-) -> Answer | RetryLater:
-    """The model's reply, a fixed text if it cannot give one, or "try again later".
-
-    The first turn on a message tries the model up to three times within seconds.
-    A later turn, which only runs because the model was overloaded, tries once.
-    """
-    latest = chat[-1]
-    async with deps.pool.acquire() as conn:
-        rows = await messages.open_history(conn, user.id, up_to_id=latest.id)
-        previous = await sessions.latest_summarised(conn, user.id)
-        quoted = None
-        if latest.reply_to_wa_id:
-            quoted = await messages.quoted_text(conn, user.id, latest.reply_to_wa_id)
-    recalled = await retrieval.recall(deps.pool, deps.embedder, user.id, typed)
-    now = deps.now()
-    remembered = context.MemoryView(
-        profile=recalled.profile,
-        memories=recalled.memories,
-        previous_summary=previous.summary if previous else None,
-        previous_ended_at=previous.last_message_at if previous else None,
-        rolling_summary=session.rolling_summary if session else None,
-    )
-    built = context.build_context(
-        rows,
-        {m.id for m in chat},
-        remembered,
-        deps.bundle,
-        budget=deps.context_token_budget,
-        now=now,
-    )
-    history = built.history
-    notes = context.turn_notes(
-        history,
-        typed,
-        [
-            context.delay_note(now, latest.sent_at, deps.late_reply_minutes),
-            context.quoted_note(quoted) if quoted else None,
-            command_note,
-            commands.privacy_hint(typed),
-        ],
-    )
-    client = model_call.chat_client(deps.model, deps.limiter, user.id)
-    try:
-        reply = await model_call.reply_with_retries(
-            lambda: generate_reply(
-                client, deps.bundle, history, now=now, turn_hint=notes, memory=built.memory_block
-            ),
-            attempts=model_call.MODEL_ATTEMPTS if earlier_turns == 0 else 1,
-        )
-    except DailyQuotaExhausted as exc:
-        resets_at = exc.resets_at if isinstance(exc, DailyLimitReached) else quota_day(now)[1]
-        logger.warning("User %s: the model's calls for today are used up", user.id)
-        time = fallbacks.clock_time(resets_at, user.timezone)
-        return Answer(fallbacks.fallback_text("daily_limit", language, time=time), "fallback")
-    except AppException as exc:
-        if model_call.is_overload(exc) and earlier_turns < len(OVERLOAD_WAITS_S):
-            return RetryLater(OVERLOAD_WAITS_S[earlier_turns])
-        logger.error("User %s: no reply from the model (%s)", user.id, exc.error_code)
-        return Answer(fallbacks.fallback_text("model_failure", language), "fallback")
-    return Answer(reply.text, "reply", history_overflowed=bool(built.left_out_ids))
-
-
 async def _commit(
     deps: TurnDeps,
     claim: Claim,
@@ -286,12 +215,15 @@ async def _commit(
     session_id: int | None,
     kind: Kind = "reply",
     error: str | None = None,
+    run_end: agent_turn.RunEnd | None = None,
 ) -> int | None:
-    """Fenced: save the reply as a draft and mark exactly these events handled.
+    """Fenced: save the reply as a draft, mark exactly these events handled, and close
+    the user's open agent run (as failed when ``run_end`` is None).
 
     The reply joins the session of the messages it answers.
     """
     async with conversations.fenced(deps.pool, claim) as (conn, _):
+        await agent_turn.close_open_run(conn, claim.user_id, run_end)
         draft_id = None
         if body is not None:
             # Fixed texts are not part of the chat history the model sees.
