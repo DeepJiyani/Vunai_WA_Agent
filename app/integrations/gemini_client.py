@@ -1,4 +1,9 @@
-"""Google Gemini API integration module using the official google-genai SDK."""
+"""Google Gemini API integration module using the official google-genai SDK.
+
+Tools: the SDK never runs a tool itself (automatic function calling is off). The
+model's answer that asks for tools is kept whole as a ``ModelTurn`` and sent back
+unchanged within the run, because Gemini signs its reasoning in it.
+"""
 
 from collections.abc import Sequence
 from enum import Enum
@@ -23,10 +28,13 @@ from app.integrations.base import (
     ChatMessage,
     ChatOptions,
     EmbedTask,
+    ModelTurn,
     ReasoningEffort,
     SystemPrompt,
+    ToolCall,
+    ToolResults,
+    ToolSpec,
     Turn,
-    chat_only,
     system_text,
 )
 
@@ -48,6 +56,8 @@ _SAFETY_FINISHES = frozenset(
 )  # fmt: skip
 # Finish reasons of a reply that ended normally (or doesn't say).
 _COMPLETE_FINISHES = frozenset({"STOP", "FINISH_REASON_UNSPECIFIED"})
+PROVIDER = "gemini"
+_NO_AUTOMATIC_CALLS = types.AutomaticFunctionCallingConfig(disable=True)
 
 
 def _name(value: object) -> str | None:
@@ -74,10 +84,28 @@ def _usage(response: Any) -> dict[str, int] | None:
     }
 
 
+def _reply_text(response: Any, parts: list[Any]) -> str:
+    """The text of the reply, without the model's thoughts."""
+    if not parts:
+        return getattr(response, "text", None) or ""
+    return "".join(p.text for p in parts if isinstance(p.text, str) and not p.thought)
+
+
+def _tool_calls(parts: list[Any]) -> tuple[ToolCall, ...]:
+    calls = [p.function_call for p in parts if getattr(p, "function_call", None) is not None]
+    return tuple(
+        ToolCall(id=call.id or f"call-{n}", name=call.name or "", args=dict(call.args or {}))
+        for n, call in enumerate(calls)
+    )
+
+
 def to_result(response: Any, model: str) -> AIGenerationResult:
     """Map a generate_content response, including a blocked or cut-off one."""
     candidates = getattr(response, "candidates", None)
     finish = _name(getattr(candidates[0], "finish_reason", None)) if candidates else None
+    content = getattr(candidates[0], "content", None) if candidates else None
+    parts = list(getattr(content, "parts", None) or [])
+    tool_calls = _tool_calls(parts)
     block = _name(getattr(getattr(response, "prompt_feedback", None), "block_reason", None))
 
     refusal = None
@@ -89,16 +117,72 @@ def to_result(response: Any, model: str) -> AIGenerationResult:
     if refusal or cut_off:
         logger.warning("Gemini reply unusable (model %s): block=%s finish=%s", model, block, finish)
 
+    model_turn = None
+    if tool_calls and isinstance(content, types.Content):
+        model_turn = ModelTurn(PROVIDER, content.model_dump(mode="json", exclude_none=True))
     return AIGenerationResult(
-        text=getattr(response, "text", None) or "",
-        provider="gemini",
+        text=_reply_text(response, parts),
+        provider=PROVIDER,
         model=model,
         usage=_usage(response),
         raw_response={"finish_reason": finish} if finish else None,
         refusal=refusal,
         finish_reason=finish,
         cut_off=cut_off,
+        tool_calls=tool_calls,
+        model_turn=model_turn,
     )
+
+
+def to_contents(turns: Sequence[Turn]) -> list[types.Content]:
+    """A conversation as Gemini contents. A model turn goes back exactly as it came;
+    tool results answer the calls of the model turn before them, in the same order.
+
+    Raises:
+        ValueError: a model turn of another provider.
+    """
+    contents: list[types.Content] = []
+    asked_ids: set[str] = set()  # the call IDs Gemini itself gave in the last model turn
+    for turn in turns:
+        if isinstance(turn, ModelTurn):
+            if turn.provider != PROVIDER:
+                raise ValueError(f"a {turn.provider} model turn cannot go to Gemini")
+            content = types.Content.model_validate(turn.data)
+            asked_ids = {
+                p.function_call.id
+                for p in content.parts or []
+                if p.function_call is not None and p.function_call.id
+            }
+            contents.append(content)
+        elif isinstance(turn, ToolResults):
+            parts = [
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=r.call_id if r.call_id in asked_ids else None,
+                        name=r.name,
+                        response=r.payload,
+                    )
+                )
+                for r in turn.results
+            ]
+            contents.append(types.Content(role="user", parts=parts))
+        else:
+            contents.append(
+                types.Content(role=_GEMINI_ROLES[turn.role], parts=[types.Part(text=turn.content)])
+            )
+    return contents
+
+
+def _tools(specs: Sequence[ToolSpec] | None) -> list[types.Tool] | None:
+    if not specs:
+        return None
+    declarations = [
+        types.FunctionDeclaration(
+            name=spec.name, description=spec.description, parameters_json_schema=spec.parameters
+        )
+        for spec in specs
+    ]
+    return [types.Tool(function_declarations=declarations)]
 
 
 def _thinking_config(model: str, effort: ReasoningEffort | None) -> types.ThinkingConfig | None:
@@ -156,10 +240,8 @@ class GeminiClient(BaseAIClient):
         target_model = options.model or self.settings.GEMINI_DEFAULT_MODEL
         logger.info("Executing Gemini generation using model: %s", target_model)
 
-        contents = [
-            types.Content(role=_GEMINI_ROLES[m.role], parts=[types.Part(text=m.content)])
-            for m in chat_only(messages, "gemini")
-        ]
+        contents = to_contents(messages)
+        tools = _tools(options.tools)
         config = types.GenerateContentConfig(
             system_instruction=system_text(system),
             temperature=options.temperature,
@@ -167,6 +249,17 @@ class GeminiClient(BaseAIClient):
             thinking_config=_thinking_config(target_model, options.reasoning_effort),
             response_mime_type="application/json" if options.json_schema else None,
             response_json_schema=options.json_schema,
+            tools=tools,
+            automatic_function_calling=_NO_AUTOMATIC_CALLS if tools else None,
+            tool_config=(
+                types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(
+                        mode=types.FunctionCallingConfigMode.NONE
+                    )
+                )
+                if tools and options.tool_choice == "none"
+                else None
+            ),
         )
 
         try:
