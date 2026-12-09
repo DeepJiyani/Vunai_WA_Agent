@@ -20,6 +20,12 @@ FallbackKey = Literal[
     "resumed",
     "delete_confirm",
     "delete_done",
+    "step_limit",
+    "time_limit",
+    "report_heading",
+    "report_saved",
+    "report_forgot",
+    "report_language",
 ]
 
 TEXTS: dict[FallbackKey, dict[Language, str]] = {
@@ -67,6 +73,41 @@ TEXTS: dict[FallbackKey, dict[Language, str]] = {
         "and you won't get any more messages from me.",
         "gu": "થઈ ગયું. અહીં સાચવેલું તમારું બધું હવે ડિલીટ થઈ રહ્યું છે, અને હવે અહીંથી કોઈ મેસેજ નહીં આવે.",
         "hi": "हो गया। यहाँ सेव किया हुआ आपका सब कुछ अब डिलीट हो रहा है, और अब यहाँ से कोई मैसेज नहीं आएगा।",
+    },
+    # An agent run that had to stop before the model wrote its reply (Phase 3).
+    "step_limit": {
+        "en": "Sorry, this needed too many steps, so I had to stop here. "
+        "Please send it again, one thing at a time.",
+        "gu": "માફ કરજો, આમાં ઘણાં બધાં સ્ટેપ થઈ ગયાં, એટલે અહીં અટકવું પડ્યું. "
+        "એક વખતે એક જ વાત લખીને ફરી મોકલજો.",
+        "hi": "माफ़ कीजिए, इसमें बहुत ज़्यादा स्टेप हो गए, इसलिए यहीं रुकना पड़ा। "
+        "एक बार में एक ही बात लिखकर फिर से भेजिए।",
+    },
+    "time_limit": {
+        "en": "Sorry, this took too long, so I had to stop here. Please send it again in a minute.",
+        "gu": "માફ કરજો, આમાં ઘણો સમય લાગ્યો, એટલે અહીં અટકવું પડ્યું. થોડી વાર પછી ફરી મોકલજો.",
+        "hi": "माफ़ कीजिए, इसमें बहुत समय लग गया, इसलिए यहीं रुकना पड़ा। थोड़ी देर बाद फिर से भेजिए।",
+    },
+    # What did happen before a run stopped: a heading, then one line per change.
+    "report_heading": {
+        "en": "This much was done before that:",
+        "gu": "તે પહેલાં આટલું થઈ ગયું હતું:",
+        "hi": "उससे पहले इतना हो गया था:",
+    },
+    "report_saved": {
+        "en": "Saved: {detail}",
+        "gu": "સાચવેલી વાત: {detail}",
+        "hi": "सेव की गई बात: {detail}",
+    },
+    "report_forgot": {
+        "en": "Removed: {detail}",
+        "gu": "કાઢી નાખેલી વાત: {detail}",
+        "hi": "हटाई गई बात: {detail}",
+    },
+    "report_language": {
+        "en": "Replies from now on in: {detail}",
+        "gu": "હવેથી જવાબની ભાષા: {detail}",
+        "hi": "अब से जवाब की भाषा: {detail}",
     },
 }
 

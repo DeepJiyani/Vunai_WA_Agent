@@ -27,7 +27,8 @@ def test_every_text_exists_in_its_own_script() -> None:
     for texts in fallbacks.TEXTS.values():
         assert set(texts) == set(scripts)
         for language, text in texts.items():
-            words = text.replace("{time}", "").replace("START", "").replace("YES", "")
+            words = text.replace("{time}", "").replace("{detail}", "")
+            words = words.replace("START", "").replace("YES", "")
             assert detect_script(words).script == scripts[language]
             assert len(text) < 300
 

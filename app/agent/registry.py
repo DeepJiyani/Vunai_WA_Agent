@@ -50,18 +50,51 @@ class ToolContext:
 
 
 @dataclass(frozen=True)
+class ToolScope:
+    """What every call of one run shares; ``for_call`` adds the call's own key."""
+
+    pool: asyncpg.Pool
+    user_id: int
+    session_id: int | None
+    now: datetime  # in the user's time zone
+    timezone: str
+
+    def for_call(self, key: UUID) -> "ToolContext":
+        return ToolContext(
+            pool=self.pool,
+            user_id=self.user_id,
+            session_id=self.session_id,
+            key=key,
+            now=self.now,
+            timezone=self.timezone,
+        )
+
+
+ReportAction = Literal["saved", "forgot", "language"]
+
+
+@dataclass(frozen=True)
+class Report:
+    """A change the user must hear about even when the model gives no reply, such as
+    "Saved: Lives in Surat". Code writes the line in the user's language."""
+
+    action: ReportAction
+    detail: str
+
+
+@dataclass(frozen=True)
 class ToolOutput:
     """What a tool returned.
 
     ``payload`` goes to the model. ``digest_line`` goes to the run's digest for the
-    next turns, and ``report_line`` to a message written by code when the run cannot
-    end with the model's own reply. ``checkable`` are the values (times, amounts, IDs)
-    the reply may quote: the number check compares the reply against them.
+    next turns, and ``report`` to a message written by code when the run cannot end
+    with the model's own reply. ``checkable`` are the values (times, amounts, IDs) the
+    reply may quote: the number check compares the reply against them.
     """
 
     payload: dict[str, Any]
     digest_line: str | None = None
-    report_line: str | None = None
+    report: Report | None = None
     checkable: tuple[str, ...] = ()
 
 

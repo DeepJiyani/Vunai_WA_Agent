@@ -8,7 +8,7 @@ reply.
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from app.bot.cleanup import clean_reply
@@ -20,6 +20,9 @@ from app.integrations.base import (
     AnswerProblem,
     BaseAIClient,
     ChatMessage,
+    ToolChoice,
+    ToolSpec,
+    Turn,
 )
 
 
@@ -55,37 +58,55 @@ class BotReply:
 async def generate_reply(
     client: BaseAIClient,
     bundle: PromptBundle,
-    history: Sequence[ChatMessage],
+    history: Sequence[Turn],
     *,
     now: datetime,
     turn_hint: str,
     memory: str = "",
+    tools: tuple[ToolSpec, ...] | None = None,
+    tool_choice: ToolChoice = "auto",
 ) -> BotReply:
-    """Ask the model once for the reply to ``history``, which ends with the user's turn.
+    """Ask the model once for the reply to ``history``, which ends with the user's turn,
+    or within a tool run with the results of the model's last calls.
 
     Args:
         now: The time the prompt shows the model.
         turn_hint: This turn's notes (``build_turn_hint`` plus any extras).
         memory: The "what you remember" block (``context.build_context``), if any.
+        tools: The tools the model may ask for. An answer that asks for them comes back
+            with empty text and its calls in ``result``.
+        tool_choice: "none" makes the model answer in text although tools are declared.
 
     Raises:
         ReplyFailure: a safety filter blocked it, it was cut off, nothing was left
             after clean-up, or it is in a script the user never used.
         IntegrationError: the call itself failed.
     """
+    options = bundle.settings.to_chat_options()
+    if tools:
+        options = replace(options, tools=tools, tool_choice=tool_choice)
     started = time.perf_counter()
     result = await client.generate_chat(
         system=bundle.render(now=now, turn_hint=turn_hint, memory=memory),
         messages=list(history),
-        options=bundle.settings.to_chat_options(),
+        options=options,
     )
     latency_ms = round((time.perf_counter() - started) * 1000)
+    if result.problem:
+        raise ReplyFailure(result.problem, result)
+    if result.tool_calls:  # its text, if any, is never sent (one reply per turn)
+        return BotReply(
+            text="",
+            turn_hint=turn_hint,
+            latency_ms=latency_ms,
+            prompt_version=bundle.version,
+            result=result,
+        )
 
     text = clean_reply(result.text)
-    problem = result.problem or (None if text else "empty")  # e.g. nothing but markdown
-    if problem is None and is_unexpected_arabic(
-        text, (m.content for m in history if m.role == "user")
-    ):
+    problem: AnswerProblem | None = None if text else "empty"  # e.g. nothing but markdown
+    users_texts = (t.content for t in history if isinstance(t, ChatMessage) and t.role == "user")
+    if problem is None and is_unexpected_arabic(text, users_texts):
         problem = "wrong_script"
     if problem:
         raise ReplyFailure(problem, result)

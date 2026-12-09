@@ -12,8 +12,8 @@ from app.bot.refusal import DECLINED_PLACEHOLDER
 from app.bot.reply import BotReply, ReplyFailure, generate_reply
 from app.core.config import Settings
 from app.core.exceptions import ProviderNotFoundError
-from app.integrations.base import USAGE_KEYS, AIGenerationResult, ChatMessage
-from app.integrations.fake_client import FakeClient
+from app.integrations.base import USAGE_KEYS, AIGenerationResult, ChatMessage, ToolSpec
+from app.integrations.fake_client import FakeClient, fake_tool_turn
 from app.services.ai_service import AIService
 
 NOW = datetime(2026, 12, 11, 9, 30, tzinfo=IST)
@@ -42,6 +42,36 @@ async def test_a_normal_reply_is_cleaned_and_described() -> None:
     assert call.system and "HINT" in call.system and "9:30 AM IST" in call.system
     assert call.messages == HISTORY
     assert call.options.model == "m"
+    assert call.options.tools is None
+
+
+async def test_an_answer_with_tool_calls_has_no_text_to_send() -> None:
+    spec = ToolSpec("current_time", "The time.", {"type": "object", "properties": {}})
+    client = FakeClient([fake_tool_turn(("current_time", {}), text="**Checking**")])
+    reply = await generate_reply(
+        client, load_prompt("gemini", "m"), HISTORY, now=NOW, turn_hint="", tools=(spec,)
+    )
+    assert reply.text == ""
+    assert [c.name for c in reply.result.tool_calls] == ["current_time"]
+    assert client.calls[0].options.tools == (spec,)
+    assert client.calls[0].options.tool_choice == "auto"
+    assert client.calls[0].options.model == "m"  # the prompt's own settings are kept
+
+
+async def test_tool_choice_none_is_passed_on() -> None:
+    spec = ToolSpec("current_time", "The time.", {"type": "object", "properties": {}})
+    client = FakeClient(["It is 9:30."])
+    reply = await generate_reply(
+        client,
+        load_prompt("gemini", "m"),
+        HISTORY,
+        now=NOW,
+        turn_hint="",
+        tools=(spec,),
+        tool_choice="none",
+    )
+    assert reply.text == "It is 9:30."
+    assert client.calls[0].options.tool_choice == "none"
 
 
 async def test_a_reply_in_urdu_script_to_a_hindi_message_is_refused() -> None:

@@ -117,6 +117,15 @@ class Settings(BaseSettings):
     SEND_DOUBT_GRACE_SECONDS: int = Field(
         default=120, ge=5, description="Wait this long for a status before checking a send"
     )
+    AGENT_MAX_MODEL_CALLS: int = Field(
+        default=8, ge=2, le=20, description="Model calls of one agent run; the last has no tools"
+    )
+    AGENT_MAX_WORK_SECONDS: float = Field(
+        default=90.0, ge=20, le=300, description="Working time of one agent run"
+    )
+    AGENT_DAILY_CALLS_PER_USER: int | None = Field(
+        default=None, gt=0, description="Model calls a user may cause a day; unset = no cap"
+    )
 
     # Access control and operations
     ADMIN_API_KEY: str = Field(

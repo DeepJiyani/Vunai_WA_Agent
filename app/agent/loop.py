@@ -1,0 +1,329 @@
+"""The agent loop: the model asks for tools, code checks and runs them, and the results
+go back, until the model writes its reply or a limit is hit.
+
+Every model turn and its calls are written to the journal before any tool runs, and
+every call's outcome is written as it ends, so a loop started again on the same journal
+carries on: calls that ended are never run again. A model call may be repeated.
+
+Limits (main plan, rule 6): at most ``max_model_calls`` model calls, the last one with
+the tools switched off, and ``max_work_s`` of working time. Time spent waiting between
+turns (an overloaded model) is not working time.
+
+Errors of the model call itself are not handled here: the caller decides between "try
+again later" and a fixed text, and the journal keeps the run open meanwhile.
+"""
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+from app.agent import policy
+from app.agent.digest import build_digest, with_report
+from app.agent.journal import Journal, JournalCall, NewCall, Outcome, Step
+from app.agent.registry import (
+    Registry,
+    Report,
+    Tool,
+    ToolRefused,
+    ToolScope,
+    invalid_arguments,
+)
+from app.bot.reply import BotReply
+from app.core.logging import get_logger
+from app.db.pool import Connection
+from app.db.repos.conversations import LockLost
+from app.db.repos.users import Language
+from app.integrations.base import ToolCall, ToolResults, Turn
+from app.messaging.fallbacks import fallback_text
+
+logger = get_logger("agent.loop")
+
+# What the model is told when it must answer now, in text.
+STEPS_USED_NOTE = (
+    "You have used every step you may take for this message, so you cannot use any more "
+    "tools. Reply to the user now. Say plainly what was done, going only by the tool "
+    "results above, and what was not done."
+)
+TIME_USED_NOTE = (
+    "The time for this message is almost up, so you cannot use any more tools. Reply to "
+    "the user now. Say plainly what was done, going only by the tool results above, and "
+    "what was not done."
+)
+
+# One model answer: the run's turns so far go in, with a note when it must answer in text
+# now (then the tools are switched off). The caller adds the prompt and the history.
+StepModel = Callable[[Sequence[Turn], str | None], Awaitable[BotReply]]
+RunEnd = Literal["done", "step_limit", "time_limit"]
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_model_calls: int = 8
+    max_work_s: float = 90.0
+    # With less working time than this left, the next call is the last, without tools.
+    final_call_reserve_s: float = 20.0
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """How a run ended. ``from_model`` is False when code wrote ``text`` (a fixed text
+    with the report of what was done)."""
+
+    status: RunEnd
+    text: str
+    from_model: bool
+    digest: str | None
+    reports: tuple[Report, ...]
+    checkable: tuple[str, ...]  # values the reply may quote (the number check)
+    tool_calls: int  # calls the model asked for, refused ones included
+
+
+class AgentLoop:
+    """One run for one turn of one user."""
+
+    def __init__(
+        self,
+        *,
+        model: StepModel,
+        registry: Registry,
+        journal: Journal,
+        scope: ToolScope,
+        language: Language,
+        limits: Limits | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._model = model
+        self._registry = registry
+        self._journal = journal
+        self._scope = scope
+        self._language: Language = language
+        self._limits = limits or Limits()
+        self._clock = clock
+        self._steps: list[Step] = []
+        self._model_calls = 0
+        self._work_ms = 0
+
+    async def run(self) -> RunResult:
+        """Run (or carry on with) the turn until the reply.
+
+        Raises:
+            Whatever the model call raises, and ``LockLost``: the journal keeps the run.
+        """
+        state = await self._journal.load()
+        self._steps = list(state.steps)
+        self._model_calls, self._work_ms = state.model_calls, state.work_ms
+        if self._steps:  # a restarted run: finish the calls of its last turn first
+            await self._run_calls(self._steps[-1])
+
+        while True:
+            left = self._time_left()
+            if left <= 0:
+                return self._stopped("time_limit")
+            note = None
+            if self._model_calls >= self._limits.max_model_calls - 1:
+                note = STEPS_USED_NOTE
+            elif left < self._limits.final_call_reserve_s:
+                note = TIME_USED_NOTE
+
+            started = self._clock()
+            reply = await self._model(self._turns(), note)
+            spent = self._ms_since(started)
+            self._work_ms += spent
+            self._model_calls += 1
+            result = reply.result
+            if not result.tool_calls:
+                await self._journal.count_answer(work_ms=spent)
+                status: RunEnd = "done"
+                if note is not None:
+                    status = "step_limit" if note is STEPS_USED_NOTE else "time_limit"
+                return self._finished(status, reply.text, from_model=True)
+            if note is not None:  # asked for tools although they were switched off
+                await self._journal.count_answer(work_ms=spent)
+                return self._stopped("step_limit" if note is STEPS_USED_NOTE else "time_limit")
+
+            assert result.model_turn is not None, "an answer with tool calls keeps its turn"
+            calls = [self._check(call) for call in result.tool_calls]
+            step = await self._journal.add_step(result.model_turn, calls, work_ms=spent)
+            self._steps.append(step)
+            await self._run_calls(step)
+
+    # -- one model turn's calls ------------------------------------------------------
+
+    def _check(self, call: ToolCall) -> NewCall:
+        """Code's checks before a call is written down: it exists, its arguments fit,
+        and the policy allows it. A refused call is written down as rejected."""
+        key = uuid4()
+        tool = self._registry.get(call.name)
+        if tool is None:
+            known = ", ".join(self._registry.names)
+            refused = Outcome.error(
+                "rejected", "unknown_tool", f"There is no tool called {call.name}. Tools: {known}."
+            )
+            return NewCall(call, "NONE", key, {}, refused)
+        try:
+            args = Registry.parse(tool, call.args)
+        except ValidationError as exc:
+            refused = Outcome.error("rejected", "invalid_arguments", invalid_arguments(exc))
+            return NewCall(call, tool.risk, key, {}, refused)
+        verdict = policy.check(tool)
+        if not verdict.allowed:
+            assert verdict.code is not None and verdict.detail is not None
+            refused = Outcome.error("rejected", verdict.code, verdict.detail)
+            return NewCall(call, tool.risk, key, tool.redact(args), refused)
+        return NewCall(call, tool.risk, key, tool.redact(args))
+
+    async def _run_calls(self, step: Step) -> None:
+        """Run the calls that have not ended, one after another, in the order asked."""
+        for call in step.calls:
+            if not call.settled:
+                await self._run_call(call)
+
+    async def _run_call(self, call: JournalCall) -> None:
+        tool = self._registry.get(call.call.name)
+        assert tool is not None, "an unknown tool is rejected before it is written down"
+        args = Registry.parse(tool, call.call.args)
+        left = self._time_left()
+        if left <= 0:
+            await self._settle(call, _not_run_for_time(), spent=0)
+            return
+        timeout = min(tool.timeout_s, left)
+        ctx = self._scope.for_call(call.key)
+        started = self._clock()
+
+        if tool.transactional:
+
+            async def effect(conn: Connection) -> Outcome:
+                output = await asyncio.wait_for(tool.apply(conn, ctx, args), timeout)
+                return Outcome.done(output)
+
+            try:
+                await self._journal.apply(call, effect, elapsed_ms=lambda: self._ms_since(started))
+                self._work_ms += self._ms_since(started)
+                self._log(call)
+                return
+            except LockLost:
+                raise
+            except Exception as exc:  # rolled back: certainly nothing happened
+                outcome = _failure(tool, exc, effect_possible=False)
+            await self._settle(call, outcome, spent=self._ms_since(started))
+            return
+
+        if call.status == "started":  # a restarted run: it may have acted already
+            outcome = await self._after_restart(tool, call)
+            if outcome is not None:
+                await self._settle(call, outcome, spent=self._ms_since(started))
+                return
+        elif tool.risk != "READ":
+            await self._journal.mark_started(call)
+        try:
+            outcome = Outcome.done(await asyncio.wait_for(tool.run(ctx, args), timeout))
+        except LockLost:
+            raise
+        except Exception as exc:
+            outcome = _failure(tool, exc, effect_possible=tool.risk != "READ")
+        await self._settle(call, outcome, spent=self._ms_since(started))
+
+    async def _after_restart(self, tool: Tool[Any], call: JournalCall) -> Outcome | None:
+        """A call with an outside effect that had started when the worker stopped: what
+        became of it, or None when it certainly did not happen and may run now."""
+        if tool.risk == "IRREVERSIBLE":
+            return Outcome.error(
+                "unknown",
+                "outcome_unknown",
+                "This action may or may not have happened. Tell the user so, and do not "
+                "try it again.",
+            )
+        found = await tool.find_by_key(self._scope.for_call(call.key), call.key)
+        return Outcome.done(found) if found is not None else None
+
+    async def _settle(self, call: JournalCall, outcome: Outcome, *, spent: int) -> None:
+        await self._journal.settle(call, outcome, work_ms=spent)
+        self._work_ms += spent
+        self._log(call)
+
+    # -- the end of a run --------------------------------------------------------------
+
+    def _finished(self, status: RunEnd, text: str, *, from_model: bool) -> RunResult:
+        outcomes = [c.outcome for s in self._steps for c in s.calls if c.outcome is not None]
+        done = [o for o in outcomes if o.status == "done"]
+        result = RunResult(
+            status=status,
+            text=text,
+            from_model=from_model,
+            digest=build_digest(o.digest_line for o in done if o.digest_line),
+            reports=tuple(o.report for o in done if o.report is not None),
+            checkable=tuple(value for o in done for value in o.checkable),
+            tool_calls=sum(len(s.calls) for s in self._steps),
+        )
+        logger.info(
+            "Agent run %s: %s model call(s), %s tool call(s), %.1f s of work",
+            status,
+            self._model_calls,
+            result.tool_calls,
+            self._work_ms / 1000,
+        )
+        return result
+
+    def _stopped(self, status: Literal["step_limit", "time_limit"]) -> RunResult:
+        """A run that ends without the model's reply: a fixed text and what was done."""
+        unfinished = self._finished(status, "", from_model=False)
+        text = with_report(
+            fallback_text(status, self._language), unfinished.reports, self._language
+        )
+        return RunResult(
+            status=unfinished.status,
+            text=text,
+            from_model=False,
+            digest=unfinished.digest,
+            reports=unfinished.reports,
+            checkable=unfinished.checkable,
+            tool_calls=unfinished.tool_calls,
+        )
+
+    # -- helpers -------------------------------------------------------------------------
+
+    def _turns(self) -> list[Turn]:
+        turns: list[Turn] = []
+        for step in self._steps:
+            turns.append(step.turn)
+            turns.append(ToolResults(tuple(call.result() for call in step.calls)))
+        return turns
+
+    def _time_left(self) -> float:
+        return self._limits.max_work_s - self._work_ms / 1000
+
+    def _ms_since(self, started: float) -> int:
+        return round((self._clock() - started) * 1000)
+
+    def _log(self, call: JournalCall) -> None:
+        """Name and status only: arguments and results may hold the user's words."""
+        logger.info(
+            "Tool %s (step %s, call %s): %s", call.call.name, call.step, call.position, call.status
+        )
+
+
+def _not_run_for_time() -> Outcome:
+    return Outcome.error(
+        "failed", "time_limit", "Not run: the time for this message ran out. Nothing was done."
+    )
+
+
+def _failure(tool: Tool[Any], exc: Exception, *, effect_possible: bool) -> Outcome:
+    """The outcome of a call that raised. Only the error's type is logged."""
+    if isinstance(exc, ToolRefused):  # the tool checked and did nothing
+        return Outcome.error("failed", exc.code, exc.detail)
+    if isinstance(exc, TimeoutError):
+        code, detail = "timeout", f"{tool.name} took too long and was stopped."
+    else:
+        logger.error("Tool %s failed: %s", tool.name, type(exc).__name__)
+        code, detail = "tool_error", f"{tool.name} failed."
+    if effect_possible:
+        return Outcome.error(
+            "unknown", code, f"{detail} It may or may not have acted; do not try it again."
+        )
+    return Outcome.error("failed", code, f"{detail} Nothing was changed.")
