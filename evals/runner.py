@@ -17,6 +17,10 @@ from evals.reply_cache import CachedClient
 from evals.scenarios import Scenario
 
 JUDGE_MAX_TOKENS = 2048
+# Gemini answers "503 high demand" in bursts that last minutes. A conversation of 20
+# turns must not be lost to one: wait 15, 30, 60 and 120 seconds before giving up.
+OVERLOAD_ATTEMPTS = 6
+OVERLOAD_BASE_DELAY_S = 15.0
 
 
 @dataclass
@@ -77,7 +81,12 @@ async def run_scenario(
         user_used_emoji = user_used_emoji or has_emoji(turn.user)
         try:
             # Safe to retry: ChatSession.send only updates history after a success.
-            reply = await call_with_retry(lambda text=turn.user: session.send(text), limiter)
+            reply = await call_with_retry(
+                lambda text=turn.user: session.send(text),
+                limiter,
+                attempts=OVERLOAD_ATTEMPTS,
+                base_delay=OVERLOAD_BASE_DELAY_S,
+            )
         except DailyQuotaExhausted:
             raise
         except Exception as exc:
