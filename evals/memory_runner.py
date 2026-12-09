@@ -6,7 +6,7 @@ worker's claim query, and ``run_turn`` answers or closes. Between two sessions e
 stored moment is made older, which to the code is the same as time passing.
 
 Model calls go through the shared limiter of the main database as eval calls, so an
-eval run keeps to its share and the chat always has calls left.
+eval run leaves calls a minute free for the chat.
 """
 
 import asyncio
@@ -27,7 +27,7 @@ from app.db.pool import WORKER_SERVER_SETTINGS, Connection, create_pool, init_co
 from app.db.repos import conversations, memories, sessions, users
 from app.db.repos.llm_calls import Purpose
 from app.integrations.base import AIGenerationResult
-from app.integrations.llm_limiter import DayFull, LlmLimiter, Wait, outcome
+from app.integrations.llm_limiter import LlmLimiter, Wait, outcome
 from app.integrations.whatsapp_client import Accepted, SendOutcome
 from app.messaging.inbound import save_message
 from app.messaging.parse import InboundMessage
@@ -60,7 +60,7 @@ class EvalError(Exception):
 
 
 class DayUsedUp(Exception):
-    """The evals' share of today's model calls is used up; continue with --resume."""
+    """The provider refused: today's model calls are used up; continue with --resume."""
 
 
 @dataclass
@@ -114,19 +114,15 @@ class EvalLimiter(LlmLimiter):
     """Counts every call as an eval call of no user, and notes when the day is over.
 
     The users of an eval run live in a throwaway schema, so their IDs mean nothing in
-    the database that counts the calls. The day is over when the evals' share is
-    used up, or when the provider itself says so.
+    the database that counts the calls. The day is over when the provider says so.
     """
 
     day_used_up = False
 
     async def try_acquire(
         self, model: str, purpose: Purpose, user_id: int | None = None
-    ) -> int | Wait | DayFull:
-        decision = await super().try_acquire(model, "eval", None)
-        if isinstance(decision, DayFull):
-            self.day_used_up = True
-        return decision
+    ) -> int | Wait:
+        return await super().try_acquire(model, "eval", None)
 
     async def finish(
         self,

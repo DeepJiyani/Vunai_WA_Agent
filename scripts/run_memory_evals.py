@@ -8,9 +8,9 @@ Usage:
 Each scenario plays its users' sessions through the real turn and close code, in a
 throwaway schema of the test database (TEST_DATABASE_URL), and checks the replies and
 what was stored. Every model call is counted as an eval call in the main database
-(DATABASE_URL), so evals keep to 70% of a model's day and chat always has calls left.
-A scenario takes about 6 calls. Results are saved after every scenario; if the day's
-eval calls run out, continue later with --resume.
+(DATABASE_URL), so evals leave calls a minute free for the chat. A scenario takes
+about 6 calls. Results are saved after every scenario; if the provider's daily limit
+runs out, continue later with --resume.
 
 The report prints what users said and what was stored, by design: the users are
 scripted.
@@ -75,7 +75,7 @@ async def run(args: argparse.Namespace, settings: Settings, out_dir: Path) -> bo
                     settings.TEST_DATABASE_URL, settings, limiter, scenario
                 )
             except DayUsedUp:
-                print("The evals' share of today's model calls is used up.", flush=True)
+                print("The provider says today's model calls are used up.", flush=True)
                 return False
             results[scenario.id] = result
             write_results(list(results.values()), out_dir)

@@ -1,5 +1,5 @@
 """The shared limiter against Postgres (D13): caps under concurrency, every row counts,
-the quota day, the eval share, and the call log written by LimitedClient."""
+no daily count of its own, and the call log written by LimitedClient."""
 
 import asyncio
 from datetime import timedelta
@@ -14,11 +14,9 @@ from app.integrations.base import AIGenerationResult, ChatMessage, ChatOptions
 from app.integrations.fake_client import FakeClient
 from app.integrations.llm_limiter import (
     DailyLimitReached,
-    DayFull,
     LimitedClient,
     LlmLimiter,
     Wait,
-    quota_day,
 )
 from tests.db.helpers import row, value
 
@@ -65,28 +63,16 @@ async def test_a_reserved_row_from_a_dead_process_counts(
     assert isinstance(await limiter(worker_pool, per_minute=1).try_acquire(MODEL, "chat"), Wait)
 
 
-async def test_evals_stop_at_their_share_and_chat_goes_on(
+async def test_the_days_count_never_stops_a_call(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
-    await add_calls(db, 7)
+    """Only the provider's refusal ends the day, so a new API key works at once."""
+    await add_calls(db, 20, ago=timedelta(minutes=30))
     shared = limiter(worker_pool, per_day=10)
-    full = await shared.try_acquire(MODEL, "eval")
-    assert isinstance(full, DayFull)
-    assert isinstance(await shared.try_acquire(MODEL, "chat"), int)
-    with pytest.raises(DailyLimitReached) as stopped:
-        await shared.acquire(MODEL, "eval")
-    assert stopped.value.resets_at == full.resets_at
-
-
-async def test_memory_work_stops_at_its_share_and_chat_goes_on(
-    db: asyncpg.Connection, worker_pool: asyncpg.Pool
-) -> None:
-    await add_calls(db, 9)
-    shared = limiter(worker_pool, per_day=10)
-    assert isinstance(await shared.try_acquire(MODEL, "memory"), DayFull)
-    chat = await shared.try_acquire(MODEL, "chat")
-    assert isinstance(chat, int)
-    assert await value(db, "SELECT purpose FROM llm_calls WHERE id = $1", chat) == "chat"
+    for purpose in ("chat", "memory", "eval"):
+        call = await shared.try_acquire(MODEL, purpose)
+        assert isinstance(call, int)
+        assert await value(db, "SELECT purpose FROM llm_calls WHERE id = $1", call) == purpose
 
 
 async def test_embeddings_count_under_their_own_model(
@@ -110,7 +96,7 @@ async def test_embeddings_count_under_their_own_model(
     assert isinstance(await shared.try_acquire(MODEL, "chat"), int)
 
 
-async def test_a_429_per_minute_pauses_and_a_429_per_day_stops(
+async def test_a_429_per_minute_pauses_and_a_429_per_day_does_not(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
     shared = limiter(worker_pool)
@@ -118,22 +104,9 @@ async def test_a_429_per_minute_pauses_and_a_429_per_day_stops(
     paused = await shared.try_acquire(MODEL, "chat")
     assert isinstance(paused, Wait) and 35 < paused.seconds <= 40
 
-    await add_calls(db, 1, status="failed", error_code="quota_day")
-    assert isinstance(await shared.try_acquire(MODEL, "chat"), DayFull)
-
-
-async def test_the_day_starts_at_pacific_midnight(db: asyncpg.Connection) -> None:
-    now = await llm_calls.database_time(db)
-    day_start, _ = quota_day(now)
-    for started in (day_start - timedelta(seconds=1), day_start + timedelta(seconds=1)):
-        await db.execute(
-            "INSERT INTO llm_calls (purpose, model, status, started_at) "
-            "VALUES ('chat', $1, 'ok', $2)",
-            MODEL,
-            started,
-        )
-    counted = await llm_calls.window(db, MODEL, now=now, day_start=day_start)
-    assert counted.today == 1
+    await add_calls(db, 1, ago=timedelta(minutes=5), status="failed", error_code="quota_day")
+    await db.execute("DELETE FROM llm_calls WHERE error_code = 'quota_minute'")
+    assert isinstance(await shared.try_acquire(MODEL, "chat"), int)  # Gemini is asked again
 
 
 async def test_other_models_do_not_count(db: asyncpg.Connection, worker_pool: asyncpg.Pool) -> None:
@@ -179,17 +152,19 @@ async def test_limited_client_logs_unusable_answers_and_errors(
     assert [tuple(r) for r in codes] == [("failed", "blocked"), ("failed", "quota_minute")]
 
 
-async def test_a_429_per_day_stops_the_model_until_the_reset(
+async def test_a_429_per_day_ends_that_call_and_the_next_one_asks_again(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
     error = RateLimitExceededError("gemini", "quota", details="GenerateRequestsPerDay")
     shared = limiter(worker_pool)
-    client = LimitedClient(FakeClient([error]), shared, purpose="chat")
+    client = LimitedClient(FakeClient([error, "Majama"]), shared, purpose="chat")
 
     with pytest.raises(DailyLimitReached):
         await client.generate_chat(None, HELLO, ChatOptions(model=MODEL))
     assert await value(db, "SELECT error_code FROM llm_calls") == "quota_day"
-    assert isinstance(await shared.try_acquire(MODEL, "chat"), DayFull)
+    # A new key, say: the next call goes to the provider and is answered.
+    result = await client.generate_chat(None, HELLO, ChatOptions(model=MODEL))
+    assert result.text == "Majama"
 
 
 async def test_limited_client_logs_an_embedding_as_one_call(
@@ -224,7 +199,6 @@ async def test_limited_client_logs_a_failed_embedding(
 
     codes = await db.fetch("SELECT status, error_code FROM llm_calls ORDER BY id")
     assert [tuple(r) for r in codes] == [("failed", "http_503"), ("failed", "quota_day")]
-    assert isinstance(await shared.try_acquire(MODEL, "smoke"), DayFull)
 
 
 async def test_limited_client_needs_the_model(worker_pool: asyncpg.Pool) -> None:
@@ -249,24 +223,3 @@ async def test_finish_only_closes_a_reserved_row(db: asyncpg.Connection) -> None
     await llm_calls.finish(db, call_id, status="failed", latency_ms=99, error_code="late")
     call = await row(db, "SELECT status, latency_ms FROM llm_calls WHERE id = $1", call_id)
     assert (call["status"], call["latency_ms"]) == ("ok", 10)
-
-
-async def test_a_new_key_sets_the_days_calls_aside_and_keeps_them_as_records(
-    db: asyncpg.Connection, worker_pool: asyncpg.Pool
-) -> None:
-    shared = limiter(worker_pool, per_day=10)
-    await add_calls(db, 10, ago=timedelta(minutes=5))
-    await add_calls(db, 1, ago=timedelta(minutes=5), status="failed", error_code="quota_day")
-    await add_calls(db, 3, ago=timedelta(days=2))  # an earlier quota day
-    assert isinstance(await shared.try_acquire(MODEL, "chat"), DayFull)
-
-    day_start, _ = quota_day(await llm_calls.database_time(db))
-    assert await llm_calls.set_aside(db, since=day_start) == {MODEL: 11}
-    assert await llm_calls.set_aside(db, since=day_start) == {}  # once is enough
-
-    assert isinstance(await shared.try_acquire(MODEL, "chat"), int)
-    names = await db.fetch("SELECT model, count(*) AS n FROM llm_calls GROUP BY 1 ORDER BY 1")
-    assert [(r["model"], r["n"]) for r in names] == [
-        (MODEL, 4),  # the earlier day, and the call just taken
-        (MODEL + llm_calls.EARLIER_KEY, 11),
-    ]

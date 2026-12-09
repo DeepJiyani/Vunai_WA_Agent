@@ -12,7 +12,6 @@ from app.db.repos.llm_calls import Purpose, Window
 from app.integrations.base import AIGenerationResult
 from app.integrations.llm_limiter import (
     UNLISTED_MODEL_LIMITS,
-    DayFull,
     Go,
     LlmLimiter,
     Wait,
@@ -22,7 +21,6 @@ from app.integrations.llm_limiter import (
 )
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
-RESETS = NOW + timedelta(hours=5)
 LIMITS = ModelLimits(per_minute=15, per_day=500)
 
 
@@ -50,18 +48,13 @@ def test_quota_day_follows_pacific_midnight(
     assert quota_day(now) == (start, next_start)
 
 
-def window(
-    minute: int = 0, today: int = 0, paused_until: datetime | None = None, day: bool = False
-) -> Window:
+def window(minute: int = 0, paused_until: datetime | None = None) -> Window:
     starts = [NOW - timedelta(seconds=50 - i) for i in range(minute)]  # oldest 50 s ago
-    return Window(
-        minute_starts=starts, today=max(today, minute), paused_until=paused_until,
-        day_exhausted=day,
-    )  # fmt: skip
+    return Window(minute_starts=starts, paused_until=paused_until)
 
 
 def run(w: Window, purpose: Purpose = "chat", limits: ModelLimits = LIMITS):
-    return decide(w, limits, purpose, now=NOW, resets_at=RESETS)
+    return decide(w, limits, purpose, now=NOW)
 
 
 def test_chat_may_use_every_call_a_minute() -> None:
@@ -88,22 +81,6 @@ def test_wait_counts_how_many_calls_must_leave_the_window() -> None:
     assert isinstance(wait, Wait) and wait.seconds == pytest.approx(12)
 
 
-@pytest.mark.parametrize(
-    ("purpose", "allowed"),
-    [
-        ("chat", 500),
-        ("embed", 500),
-        ("memory", 450),
-        ("task", 450),
-        ("browser", 400),
-        ("eval", 350),
-    ],
-)
-def test_daily_share_per_purpose(purpose: Purpose, allowed: int) -> None:
-    assert run(window(today=allowed - 1), purpose) == Go()
-    assert run(window(today=allowed), purpose) == DayFull(RESETS)
-
-
 def test_small_models_still_give_evals_a_call_a_minute() -> None:
     small = ModelLimits(per_minute=2, per_day=20)
     assert run(window(), "eval", small) == Go()
@@ -114,10 +91,6 @@ def test_a_429_per_minute_pauses_the_model() -> None:
     wait = run(window(paused_until=NOW + timedelta(seconds=40)))
     assert isinstance(wait, Wait) and wait.seconds == pytest.approx(40)
     assert run(window(paused_until=NOW - timedelta(seconds=1))) == Go()
-
-
-def test_a_429_per_day_stops_every_purpose_until_the_reset() -> None:
-    assert run(window(day=True), "chat") == DayFull(RESETS)
 
 
 def test_outcomes_for_results() -> None:

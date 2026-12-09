@@ -791,6 +791,7 @@ The two eval runs together stay under the 350 that evals may use in a day. If de
   - **A real run of one scenario** passed: "kal" said on 2 December was stored as 3 December and named a week later.
   - **C1** is a process test: facts are learned and the session closed, then a new worker process answers, and the stand-in model's reply lists the notes its prompt carried. The stand-in model does that in every local run now.
   - Docs: the runbook (commands, what users can do, retention, `DATA_HASH_KEY`), the architecture (section 6), `llm_limits.md` (purposes, budget), the behaviour spec (MEM-01 to MEM-03) and the README.
+- **The daily limit is Gemini's to say (9 December, your decision during the gate).** The limiter no longer counts the day's calls, and it no longer remembers a refusal. Every call goes to Gemini. The "today's limit" message is sent, and a close or an eval run waits for the reset, only when Gemini refuses with its daily-limit error. So a new API key from another Google Cloud project works at once. The per-minute limit, and the calls a minute left free for chat, stay. The daily shares per purpose (memory 90%, evals 70%) are gone, so a long eval run can now use up the day before the users do. `scripts/new_api_key.py`, which reset the day's count, was removed.
 
 ## 10. Day-by-day schedule
 

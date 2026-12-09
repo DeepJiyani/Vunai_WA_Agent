@@ -117,7 +117,7 @@ async def run_provider(
     """Run ``scenarios`` one after another, reporting each finished run to ``on_run``.
 
     With ``shared``, every call also takes a slot from the shared limiter, which keeps
-    evals to their share of the model's limits so chat always has calls left.
+    calls a minute free for the chat.
 
     Returns:
         False if the daily quota ran out before every scenario was played.

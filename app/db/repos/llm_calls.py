@@ -1,7 +1,7 @@
 """The ``llm_calls`` table: one row per model call, and the shared limiter's counters.
 
-Every row counts against the model's limits, whatever its status: a ``reserved`` row
-left by a process that died may still have reached the provider.
+Every row counts against the model's per-minute limit, whatever its status: a
+``reserved`` row left by a process that died may still have reached the provider.
 """
 
 from dataclasses import dataclass
@@ -26,9 +26,7 @@ class Window:
     """A model's recent calls, as the limiter needs them."""
 
     minute_starts: list[datetime]  # start times in the last 60 s, oldest first
-    today: int  # calls since the start of the quota day
     paused_until: datetime | None  # set after a 429 "per minute"
-    day_exhausted: bool  # a 429 "per day" since the start of the quota day
 
 
 async def lock_model(conn: Connection, model: str) -> None:
@@ -46,34 +44,24 @@ async def database_time(conn: Connection) -> datetime:
     return cast(datetime, await conn.fetchval("SELECT clock_timestamp()"))
 
 
-async def window(conn: Connection, model: str, *, now: datetime, day_start: datetime) -> Window:
+async def window(conn: Connection, model: str, *, now: datetime) -> Window:
     row = await conn.fetchrow(
         """
         SELECT
             coalesce(array_agg(started_at ORDER BY started_at)
-                     FILTER (WHERE started_at > $3::timestamptz - interval '60 seconds'), '{}')
+                     FILTER (WHERE started_at > $2::timestamptz - interval '60 seconds'), '{}')
                 AS minute_starts,
-            count(*) FILTER (WHERE started_at >= $2::timestamptz) AS today,
             max(coalesce(finished_at, started_at)) FILTER (WHERE error_code = 'quota_minute')
-                + make_interval(secs => $4) AS paused_until,
-            coalesce(bool_or(error_code = 'quota_day')
-                     FILTER (WHERE started_at >= $2::timestamptz), false) AS day_exhausted
+                + make_interval(secs => $3) AS paused_until
         FROM llm_calls
-        WHERE model = $1
-          AND started_at >= least($2::timestamptz, $3::timestamptz - interval '10 minutes')
+        WHERE model = $1 AND started_at >= $2::timestamptz - interval '10 minutes'
         """,
         model,
-        day_start,
         now,
         QUOTA_MINUTE_PAUSE_SECONDS,
     )
     assert row is not None  # an aggregate always returns one row
-    return Window(
-        minute_starts=list(row["minute_starts"]),
-        today=row["today"],
-        paused_until=row["paused_until"],
-        day_exhausted=row["day_exhausted"],
-    )
+    return Window(minute_starts=list(row["minute_starts"]), paused_until=row["paused_until"])
 
 
 async def reserve(conn: Connection, *, model: str, purpose: Purpose, user_id: int | None) -> int:
@@ -132,26 +120,3 @@ async def delete_older_than(conn: Connection, *, days: int) -> int:
         "DELETE FROM llm_calls WHERE started_at < now() - make_interval(days => $1)", days
     )
     return int(result.split()[-1])
-
-
-EARLIER_KEY = " (earlier key)"
-
-
-async def set_aside(conn: Connection, *, since: datetime) -> dict[str, int]:
-    """The API key was replaced: calls since ``since`` no longer count against a
-    model's limits. They stay as records, under the model name with ``EARLIER_KEY``
-    appended. Returns how many calls of each model were set aside."""
-    rows = await conn.fetch(
-        """
-        UPDATE llm_calls SET model = model || $2
-        WHERE started_at >= $1 AND right(model, length($2)) <> $2
-        RETURNING model
-        """,
-        since,
-        EARLIER_KEY,
-    )
-    counts: dict[str, int] = {}
-    for row in rows:
-        model = row["model"].removesuffix(EARLIER_KEY)
-        counts[model] = counts.get(model, 0) + 1
-    return counts

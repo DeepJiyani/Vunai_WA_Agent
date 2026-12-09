@@ -20,7 +20,7 @@ class ModelLimits(BaseModel):
     """A model's free-tier request limits (docs/llm_limits.md)."""
 
     per_minute: int = Field(gt=0)
-    per_day: int = Field(gt=0)
+    per_day: int = Field(gt=0)  # for reference only: the provider's refusal ends the day
 
 
 def _default_llm_limits() -> dict[str, ModelLimits]:

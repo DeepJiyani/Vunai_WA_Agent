@@ -36,14 +36,16 @@ What this means:
 
 The daily limit resets at midnight Pacific time, which is 1:30 PM in India (12:30 PM during US daylight saving time).
 
-**Calls per purpose (Phase 2).** Every call goes through the shared limiter with a purpose. Chat and embeddings may use the whole day; the others stop at a share of it and leave calls a minute free for chat.
+**Calls per purpose (Phase 2).** Every call goes through the shared limiter with a purpose. The limiter keeps the per-minute limit, and purposes other than chat leave calls a minute free for it.
 
-| Purpose | What | Share of the day | Calls a minute left for chat |
-|---|---|---|---|
-| `chat` | A reply | 100% | |
-| `memory` | Fold of a long session (1 call), close of a session (2 calls: summary and facts) | 90% | 2 |
-| `embed` | Facts after a close (1 call for all of them), a message when the facts no longer all fit, housekeeping | 100% of the embedding model's day | |
-| `eval` | Language and memory evals | 70% | 2 |
+**The daily limit is Gemini's to say (decided 9 December 2026).** The limiter does not count the day's calls. Every call goes to Gemini, and the bot sends its "today's limit" message, or a close or an eval run waits for the reset, only when Gemini refuses with its daily-limit error. So a new key from another Google Cloud project works at once. The cost: nothing reserves part of the day for chat, so a long eval run can use up the day's calls before the users do.
+
+| Purpose | What | Calls a minute left for chat |
+|---|---|---|
+| `chat` | A reply | |
+| `memory` | Fold of a long session (1 call), close of a session (2 calls: summary and facts) | 2 |
+| `embed` | Facts after a close (1 call for all of them), a message when the facts no longer all fit, housekeeping | (its own model) |
+| `eval` | Language and memory evals | 2 |
 
 A normal session costs its replies plus 2 utility calls and 1 embedding when it closes. A user with few facts needs no embedding call per message: all their facts fit in the prompt.
 

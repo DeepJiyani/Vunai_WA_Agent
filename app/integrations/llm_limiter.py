@@ -1,10 +1,13 @@
 """The shared model-call limiter.
 
 Every process that calls a model (worker, evals, later the task runner) takes a slot
-here first, so together they stay inside each model's free-tier limits, with chat
-first. The provider counts requests per model: per minute, and per day from midnight
-Pacific time. Each decision is made under a per-model advisory lock and ends by
-reserving a row in ``llm_calls``, so two processes can never both take the last slot.
+here first, so together they stay inside each model's per-minute limit, with chat
+first. Each decision is made under a per-model advisory lock and ends by reserving a
+row in ``llm_calls``, so two processes can never both take the last slot.
+
+The daily limit is not counted here: the provider's own refusal says when the day's
+calls are used up (``DailyLimitReached``), so a new API key works at once. Every call
+still tries the provider; nothing remembers an earlier refusal.
 """
 
 import asyncio
@@ -41,20 +44,15 @@ MAX_SINGLE_WAIT_S = 60.0
 MIN_WAIT_S = 0.05
 
 
-@dataclass(frozen=True)
-class Priority:
-    day_share: float  # share of the model's daily limit this purpose may use
-    minute_reserve: int  # calls a minute it must leave free for chat
-
-
-PRIORITIES: dict[Purpose, Priority] = {
-    "chat": Priority(day_share=1.0, minute_reserve=0),
-    "memory": Priority(day_share=0.9, minute_reserve=2),
-    "embed": Priority(day_share=1.0, minute_reserve=0),
-    "task": Priority(day_share=0.9, minute_reserve=2),
-    "browser": Priority(day_share=0.8, minute_reserve=2),
-    "eval": Priority(day_share=0.7, minute_reserve=2),
-    "smoke": Priority(day_share=0.7, minute_reserve=2),
+# Calls a minute each purpose must leave free for chat.
+MINUTE_RESERVE: dict[Purpose, int] = {
+    "chat": 0,
+    "memory": 2,
+    "embed": 0,
+    "task": 2,
+    "browser": 2,
+    "eval": 2,
+    "smoke": 2,
 }
 
 
@@ -68,16 +66,11 @@ class Wait:
     seconds: float
 
 
-@dataclass(frozen=True)
-class DayFull:
-    resets_at: datetime
-
-
-Decision = Go | Wait | DayFull
+Decision = Go | Wait
 
 
 class DailyLimitReached(DailyQuotaExhausted):
-    """No more calls to this model today, for this purpose."""
+    """The provider refused the call: this model's calls for today are used up."""
 
     def __init__(self, model: str, resets_at: datetime) -> None:
         super().__init__(f"Daily call limit for {model} reached; it resets at {resets_at}.")
@@ -92,16 +85,11 @@ def quota_day(now: datetime) -> tuple[datetime, datetime]:
     return start, datetime.combine(today + timedelta(days=1), clock_time(), QUOTA_TIMEZONE)
 
 
-def decide(
-    window: Window, limits: ModelLimits, purpose: Purpose, *, now: datetime, resets_at: datetime
-) -> Decision:
+def decide(window: Window, limits: ModelLimits, purpose: Purpose, *, now: datetime) -> Decision:
     """Whether a ``purpose`` call may start now, given the model's recent calls."""
-    priority = PRIORITIES[purpose]
-    if window.day_exhausted or window.today >= int(limits.per_day * priority.day_share):
-        return DayFull(resets_at)
     if window.paused_until is not None and window.paused_until > now:
         return Wait((window.paused_until - now).total_seconds())
-    cap = max(1, limits.per_minute - priority.minute_reserve)
+    cap = max(1, limits.per_minute - MINUTE_RESERVE[purpose])
     recent = window.minute_starts
     if len(recent) >= cap:
         # Enough of the oldest calls must leave the 60-second window to free one slot.
@@ -152,32 +140,25 @@ class LlmLimiter:
 
     async def try_acquire(
         self, model: str, purpose: Purpose, user_id: int | None = None
-    ) -> int | Wait | DayFull:
-        """Reserve a call slot and return its llm_calls id, or say why not."""
+    ) -> int | Wait:
+        """Reserve a call slot and return its llm_calls id, or say how long to wait."""
         limits = self.limits_for(model)
         async with self._pool.acquire() as conn, conn.transaction():
             if limits is not None:
                 await llm_calls.lock_model(conn, model)
                 now = await llm_calls.database_time(conn)
-                day_start, resets_at = quota_day(now)
-                window = await llm_calls.window(conn, model, now=now, day_start=day_start)
-                decision = decide(window, limits, purpose, now=now, resets_at=resets_at)
-                if not isinstance(decision, Go):
+                window = await llm_calls.window(conn, model, now=now)
+                decision = decide(window, limits, purpose, now=now)
+                if isinstance(decision, Wait):
                     return decision
             return await llm_calls.reserve(conn, model=model, purpose=purpose, user_id=user_id)
 
     async def acquire(self, model: str, purpose: Purpose, user_id: int | None = None) -> int:
-        """Wait for a free slot and reserve it.
-
-        Raises:
-            DailyLimitReached: the model's calls for today (for this purpose) are used up.
-        """
+        """Wait for a free slot and reserve it."""
         while True:
             decision = await self.try_acquire(model, purpose, user_id)
             if isinstance(decision, int):
                 return decision
-            if isinstance(decision, DayFull):
-                raise DailyLimitReached(model, decision.resets_at)
             logger.info("Waiting %.1f s for a %s call slot on %s", decision.seconds, purpose, model)
             await asyncio.sleep(min(decision.seconds, MAX_SINGLE_WAIT_S))
 
@@ -236,7 +217,7 @@ class LimitedClient(BaseAIClient):
         messages: list[ChatMessage],
         options: ChatOptions | None = None,
     ) -> AIGenerationResult:
-        """Raises DailyLimitReached when the day's calls are used up, before or during the call."""
+        """Raises DailyLimitReached when the provider says the day's calls are used up."""
         options = options or ChatOptions()
         model = options.model
         if not model:
@@ -266,7 +247,8 @@ class LimitedClient(BaseAIClient):
     ) -> list[list[float]]:
         """One request, one slot, whatever the number of texts.
 
-        Raises DailyLimitReached when the embedding model's calls for today are used up.
+        Raises DailyLimitReached when the provider says the embedding model's calls for
+        today are used up.
         """
         if not texts:
             return []

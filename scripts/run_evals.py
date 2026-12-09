@@ -9,10 +9,9 @@ Usage:
     python -m scripts.run_evals --providers claude openai --rpm 0  # when those keys exist
 
 Calls are paced to --rpm (free-tier limits). When DATABASE_URL is set, every call
-also goes through the shared limiter as an "eval" call: evals may use at most 70% of
-a model's daily calls and leave 2 calls a minute free, so the chat always has calls
-left. Results are saved after every conversation; if the daily quota (or the evals'
-share of it) runs out, continue later with --resume.
+also goes through the shared limiter as an "eval" call and leaves 2 calls a minute
+free for the chat. Results are saved after every conversation; if the provider's
+daily quota runs out, continue later with --resume.
 """
 
 import argparse
@@ -76,7 +75,7 @@ async def _shared_limiter() -> AsyncGenerator[LlmLimiter | None]:
     except MigrationError as exc:
         await pool.close()
         sys.exit(f"error: {exc}")
-    print("Calls go through the shared limiter (eval share).", flush=True)
+    print("Calls go through the shared limiter as eval calls.", flush=True)
     try:
         yield LlmLimiter(pool, settings.LLM_LIMITS)
     finally:
