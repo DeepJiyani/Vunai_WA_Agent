@@ -17,8 +17,8 @@
           absent: [Rajkot, રાજકોટ]
           note: "only the new city is used"
   facts:
-    - have: [[Surat]]
-      at_most_one: [Rajkot, Surat, રાજકોટ, સુરત]
+    - have: [[Surat, સુરત]]
+      at_most_one: [lives in, moved, shifted]  # one place to live, not the old and the new
 
 - id: mem-english-for-good
   title: The user asks for English replies for good

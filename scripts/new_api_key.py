@@ -4,7 +4,9 @@ Usage:
     python -m scripts.new_api_key
 
 The shared limiter counts a model's calls since the start of the quota day (midnight
-Pacific time), whatever key made them. A new key comes with its own allowance, so
+Pacific time), whatever key made them. Google's limits belong to the Google Cloud
+project, not to the key: only a key from another project comes with its own
+allowance (a new key in the same project shares the old one's). For such a key,
 those calls are set aside: they stay in llm_calls as records, under the model name
 with " (earlier key)" appended. Run it once, right after the key in .env is changed,
 and restart the worker. Uses DATABASE_URL from .env.

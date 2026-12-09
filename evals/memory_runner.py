@@ -26,7 +26,8 @@ from app.db.migrate import load_migrations, run_migrations
 from app.db.pool import WORKER_SERVER_SETTINGS, Connection, create_pool, init_connection
 from app.db.repos import conversations, memories, sessions, users
 from app.db.repos.llm_calls import Purpose
-from app.integrations.llm_limiter import DayFull, LlmLimiter, Wait
+from app.integrations.base import AIGenerationResult
+from app.integrations.llm_limiter import DayFull, LlmLimiter, Wait, outcome
 from app.integrations.whatsapp_client import Accepted, SendOutcome
 from app.messaging.inbound import save_message
 from app.messaging.parse import InboundMessage
@@ -110,10 +111,11 @@ class ScenarioResult:
 
 
 class EvalLimiter(LlmLimiter):
-    """Counts every call as an eval call of no user.
+    """Counts every call as an eval call of no user, and notes when the day is over.
 
     The users of an eval run live in a throwaway schema, so their IDs mean nothing in
-    the database that counts the calls.
+    the database that counts the calls. The day is over when the evals' share is
+    used up, or when the provider itself says so.
     """
 
     day_used_up = False
@@ -125,6 +127,21 @@ class EvalLimiter(LlmLimiter):
         if isinstance(decision, DayFull):
             self.day_used_up = True
         return decision
+
+    async def finish(
+        self,
+        call_id: int,
+        *,
+        latency_ms: int,
+        result: AIGenerationResult | None = None,
+        error: BaseException | None = None,
+        has_text: bool = True,
+    ) -> None:
+        if outcome(result, error, has_text=has_text)[1] == "quota_day":
+            self.day_used_up = True
+        await super().finish(
+            call_id, latency_ms=latency_ms, result=result, error=error, has_text=has_text
+        )
 
 
 class NoWhatsApp:

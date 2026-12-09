@@ -8,6 +8,7 @@ import asyncpg
 import pytest
 
 from app.core.config import Settings
+from app.core.exceptions import RateLimitExceededError
 from app.integrations.fake_client import FakeClient
 from evals import memory_runner
 from evals.memory_runner import EvalLimiter, NoWhatsApp, ScenarioPlay, make_older
@@ -101,6 +102,17 @@ async def test_a_session_that_cannot_be_closed_ends_the_scenario_with_an_error(
     assert "closed without a summary" in result.error
     assert len(model.extractions) == 3  # every close attempt was made
     assert len(result.turns) == 1
+
+
+async def test_the_providers_daily_limit_stops_the_run_for_a_resume(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool, schema_name: str, tmp_path: Path
+) -> None:
+    day_over = RateLimitExceededError("gemini", "quota", details="GenerateRequestsPerDay")
+    model = ClosingModel("A summary.", [LIVES])
+    model.queue(day_over)
+
+    with pytest.raises(memory_runner.DayUsedUp):
+        await play(worker_pool, schema_name, model, scenario(tmp_path)).run()
 
 
 async def test_time_passes_for_every_stored_moment(
