@@ -95,8 +95,9 @@ class AIGenerationResult:
         return None
 
 
-# "wrong_script" is found after the call, by the reply code (app/bot/reply.py).
-AnswerProblem = Literal["blocked", "cut_off", "empty", "wrong_script"]
+# "wrong_script" and "reasoning" (the model's notes about the user instead of a reply)
+# are found after the call, by the reply code (app/bot/reply.py).
+AnswerProblem = Literal["blocked", "cut_off", "empty", "wrong_script", "reasoning"]
 
 
 # Usage names: tokens in the prompt (cached ones included), in the reply, spent on

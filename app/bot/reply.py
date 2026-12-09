@@ -6,6 +6,7 @@ the caller decides whether to try again or send a fixed text. Nothing here inven
 reply.
 """
 
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -23,6 +24,14 @@ from app.integrations.base import (
     ToolChoice,
     ToolSpec,
     Turn,
+)
+
+# The model's own notes about the turn, written as the reply ("The user wants me to
+# ..."), seen with tools declared on 9 December 2026. A reply never speaks of "the user".
+_REASONING = re.compile(
+    r"\bthe user(?:'s)? (?:wants|wanted|asks|asked|asking|is asking|trying|says|said|"
+    r"wrote|has|seems|is|might|would|requests|requested|needs)\b|\bno tool is needed\b",
+    re.IGNORECASE,
 )
 
 
@@ -108,6 +117,8 @@ async def generate_reply(
     users_texts = (t.content for t in history if isinstance(t, ChatMessage) and t.role == "user")
     if problem is None and is_unexpected_arabic(text, users_texts):
         problem = "wrong_script"
+    if problem is None and _REASONING.search(text):
+        problem = "reasoning"
     if problem:
         raise ReplyFailure(problem, result)
     return BotReply(

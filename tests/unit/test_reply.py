@@ -45,6 +45,25 @@ async def test_a_normal_reply_is_cleaned_and_described() -> None:
     assert call.options.tools is None
 
 
+@pytest.mark.parametrize(
+    "leaked",
+    [
+        "The user wants me to forget something about a daughter, but I have none.",
+        "The user's asking for the time.\nIt is 9:30.",
+        "Language: Hinglish. No tool is needed. Maine save kar liya",
+    ],
+)
+async def test_the_models_notes_instead_of_a_reply_are_unusable(leaked: str) -> None:
+    with pytest.raises(ReplyFailure) as failure:
+        await reply_from(FakeClient([leaked]))
+    assert failure.value.kind == "reasoning"
+
+
+async def test_a_reply_about_some_user_manual_is_fine() -> None:
+    reply = await reply_from(FakeClient(["Check the user manual of the phone first."]))
+    assert reply.text.startswith("Check the user manual")
+
+
 async def test_an_answer_with_tool_calls_has_no_text_to_send() -> None:
     spec = ToolSpec("current_time", "The time.", {"type": "object", "properties": {}})
     client = FakeClient([fake_tool_turn(("current_time", {}), text="**Checking**")])
