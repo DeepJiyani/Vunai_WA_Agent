@@ -7,7 +7,7 @@ import asyncpg
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import events, jobs, llm_calls, messages, outbound
+from app.db.repos import agent_runs, events, jobs, llm_calls, messages, outbound
 from app.db.repos.jobs import Job
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory.embedder import Embedder, embed_missing
@@ -47,13 +47,15 @@ async def housekeeping(
         old_messages = await messages.delete_older_than(conn, days=retention_days)
         old_texts = await outbound.delete_older_than(conn, days=retention_days)
         old_events = await events.delete_handled_older_than(conn, days=retention_days)
+        old_runs = await agent_runs.delete_finished_older_than(conn, days=retention_days)
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
-        "%s fixed texts, %s inbox entries without a message",
+        "%s fixed texts, %s inbox entries without a message, %s agent runs",
         retention_days,
         old_messages,
         old_texts,
         old_events,
+        old_runs,
     )
     try:
         embedded = await embed_missing(pool, embedder)

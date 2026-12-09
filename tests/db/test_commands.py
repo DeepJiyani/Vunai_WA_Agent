@@ -1,11 +1,19 @@
 """STOP, START and "delete my data" in the turn (D14 to D16)."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 import asyncpg
 import pytest
 
-from app.db.repos import conversations, memories, memory_embeddings, users
+from app.db.repos import (
+    agent_runs,
+    conversations,
+    memories,
+    memory_embeddings,
+    tool_calls,
+    users,
+)
 from app.integrations.fake_client import FAKE_MODEL, FakeClient, fake_embedding
 from app.integrations.whatsapp_client import NotSent
 from app.messaging import commands, fallbacks
@@ -183,9 +191,21 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
         "VALUES ($1, 'reminder', now() + interval '1 day')",
         user.id,
     )
+    run = await agent_runs.open_run(db, user_id=user.id, session_id=None, event_ids=[], prompt={})
+    await tool_calls.add(
+        db,
+        run.id,
+        [
+            tool_calls.NewCall(
+                step=0, position=0, call_id="call-0", name="list_known", risk="READ",
+                idem_key=uuid4(), status="pending", args_redacted={},
+            )
+        ],
+    )  # fmt: skip
     tables = await user_tables(db)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)
     assert {"sessions", "memories", "memory_embeddings", "jobs"} <= set(tables)
+    assert {"agent_runs", "tool_calls"} <= set(tables)
     for table in tables:  # the user has a row in every one of them
         assert await rows(db, table) > 0, table
     calls = len(chat.model.calls)
