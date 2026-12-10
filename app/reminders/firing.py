@@ -20,6 +20,7 @@ from typing import Any, cast
 
 import asyncpg
 
+from app.core import crash_points
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos import events, jobs, reminders
@@ -124,6 +125,7 @@ async def fire(conn: Connection, payload: dict[str, Any], rules: FiringRules) ->
             payload={"occurrence_id": occurrence.id},
             dedupe_key=f"occurrence:{occurrence.id}",
         )
+        crash_points.reached("in_reminder_fire")  # written, not committed
     logger.info(
         "Reminder %s: occurrence %s %s (%.0f s after its time)",
         reminder.id,

@@ -14,10 +14,13 @@ import asyncpg
 import pytest
 from httpx import AsyncClient
 
-from app.core.crash_points import CRASH_POINTS, REPLY_POINTS
-from app.db.repos import conversations, heartbeats, users
+from app.core.crash_points import CRASH_POINTS, REMINDER_POINTS, REPLY_POINTS
+from app.db.repos import conversations, heartbeats, reminders, users
 from app.messaging.inbound import save_status
 from app.messaging.parse import OutboundRef, StatusUpdate
+from app.reminders.firing import schedule_occurrence
+from app.reminders.schedule import Repeat, to_local
+from app.scheduler.handlers import schedule_housekeeping
 from app.worker.turn import run_turn
 from scripts import _webhooks as wh
 from tests.db.conftest import search_path
@@ -64,10 +67,10 @@ async def while_down(
     point: str, db: asyncpg.Connection, pool: asyncpg.Pool, meta: FakeMeta
 ) -> None:
     """What happens outside the worker while it is down after dying at ``point``."""
-    assert len(meta.texts) == (1 if point == "after_accept" else 0)
+    assert len(meta.messages) == (1 if point == "after_accept" else 0)
     if point == "after_accept":
         # Meta has the message; its status update arrives while the worker is down.
-        sent = meta.texts[0]
+        sent = meta.messages[0]
         status = StatusUpdate(
             wa_message_id=sent["id"],
             status="sent",
@@ -121,7 +124,11 @@ REMEMBER_SCRIPT = [
 ]
 
 
-@pytest.mark.parametrize("point", CRASH_POINTS)
+# Every point a tool run passes (the reminder points belong to a reminder's job).
+TOOL_RUN_POINTS = [p for p in CRASH_POINTS if p not in ("in_reminder_fire", "after_job")]
+
+
+@pytest.mark.parametrize("point", TOOL_RUN_POINTS)
 async def test_a_crash_anywhere_in_a_tool_run_saves_the_fact_once_and_replies_once(
     point: str,
     db: asyncpg.Connection,
@@ -241,3 +248,43 @@ async def test_from_a_signed_webhook_to_a_delivered_reply(
     )
     assert [tuple(m) for m in history] == [("user", "kem cho"), ("assistant", sent["text"]["body"])]
     assert await value(db, "SELECT status FROM users WHERE id = $1", user.id) == "active"
+
+
+@pytest.mark.parametrize("point", REMINDER_POINTS)
+async def test_a_crash_anywhere_in_firing_sends_the_reminder_once(
+    point: str,
+    db: asyncpg.Connection,
+    worker_pool: asyncpg.Pool,
+    worker: WorkerProcess,
+    meta: FakeMeta,
+) -> None:
+    """C1 for Phase 4: the real worker dies at each point between a reminder's job and
+    Meta; after a restart the reminder reaches Meta exactly once."""
+    user = await active_user(db, PHONE)
+    # The worker would run housekeeping first; park it for tomorrow so the first job it
+    # completes is the reminder's.
+    await schedule_housekeeping(db, in_seconds=86400)
+    now = await value(db, "SELECT now()")
+    due = (now + timedelta(seconds=2)).replace(microsecond=0)
+    reminder = await reminders.add(
+        db, user_id=user.id, text="Take the medicine", timezone="Asia/Kolkata",
+        first_local=to_local(due, "Asia/Kolkata"), repeat=Repeat(), next_at=due,
+    )  # fmt: skip
+    await schedule_occurrence(db, reminder, due)
+
+    await worker.crash_at(point)
+    await while_down(point, db, worker_pool, meta)
+    if point == "in_reminder_fire":
+        # The dead worker's job keeps its 2-minute lease; let that time pass.
+        await db.execute("UPDATE jobs SET locked_until = now() WHERE status = 'running'")
+    await worker.run_until(lambda: answered(db), then_seconds=2)
+
+    assert len(meta.messages) == 1, worker.output()
+    sent = meta.messages[0]
+    assert sent["to"] == PHONE and sent["type"] == "interactive"
+    assert sent["interactive"]["body"]["text"] == "Reminder: Take the medicine"
+    assert await count(db, "reminder_occurrences") == 1
+    reply = await row(db, "SELECT status, send_attempt, kind FROM outbound_messages")
+    assert reply["status"] == "sent" and reply["kind"] == "reminder"
+    assert reply["send_attempt"] == (2 if point == "after_sending" else 1)
+    assert await count(db, "llm_calls") == 0  # code's work only

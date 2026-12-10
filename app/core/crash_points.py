@@ -22,9 +22,15 @@ CrashPoint = Literal[
     "after_journal",
     "in_write_tool",
     "after_tool",
+    # A reminder occurrence (Phase 4): inside the job's finish step, before it commits,
+    # and after the job's transaction committed, before the chat worker sends it.
+    "in_reminder_fire",
+    "after_job",
 ]
 CRASH_POINTS: tuple[str, ...] = get_args(CrashPoint)
 REPLY_POINTS = ("after_run_open", "after_llm", "after_draft", "after_sending", "after_accept")
+# The points a due reminder passes, from its job to Meta.
+REMINDER_POINTS = ("in_reminder_fire", "after_job", "after_draft", "after_sending", "after_accept")
 CRASH_EXIT_CODE = 70
 
 _armed: str | None = None

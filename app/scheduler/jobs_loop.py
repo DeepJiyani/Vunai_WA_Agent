@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 
 import asyncpg
 
+from app.core import crash_points
 from app.core.logging import get_logger
 from app.db.pool import DATABASE_ERRORS, Connection
 from app.db.repos import jobs
@@ -91,6 +92,7 @@ class JobsLoop:
             await self._failed(job, exc)
         else:
             logger.info("Job %s (%s) done", job.id, job.kind)
+            crash_points.reached("after_job")
 
     async def _failed(self, job: Job, exc: Exception) -> None:
         error = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]

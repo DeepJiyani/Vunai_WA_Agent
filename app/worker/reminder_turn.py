@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal, cast
 
+from app.core import crash_points
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos import conversations, events, jobs, messages, outbound, reminders
@@ -124,6 +125,7 @@ async def handle(
             draft = await _write_due(deps, claim, user, event)
             handled.add(event.id)
             if draft is not None:
+                crash_points.reached("after_draft")
                 await outbox.send(draft)
     by_message = {m.id: m for m in inbound}
     for event in batch:
