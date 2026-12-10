@@ -26,6 +26,8 @@ FallbackKey = Literal[
     "report_saved",
     "report_forgot",
     "report_language",
+    "report_reminder_set",
+    "report_reminder_cancelled",
 ]
 
 TEXTS: dict[FallbackKey, dict[Language, str]] = {
@@ -108,6 +110,17 @@ TEXTS: dict[FallbackKey, dict[Language, str]] = {
         "en": "Replies from now on in: {detail}",
         "gu": "હવેથી જવાબની ભાષા: {detail}",
         "hi": "अब से जवाब की भाषा: {detail}",
+    },
+    # Phase 4, approved on 10 December 2026. The detail is "<text>, <day and time>".
+    "report_reminder_set": {
+        "en": "Reminder set: {detail}",
+        "gu": "રિમાઇન્ડર સેટ: {detail}",
+        "hi": "रिमाइंडर सेट: {detail}",
+    },
+    "report_reminder_cancelled": {
+        "en": "Reminder cancelled: {detail}",
+        "gu": "રિમાઇન્ડર રદ: {detail}",
+        "hi": "रिमाइंडर रद्द: {detail}",
     },
 }
 

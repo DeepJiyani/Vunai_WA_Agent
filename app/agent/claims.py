@@ -1,10 +1,11 @@
-"""The claim check: a reply may say it saved, forgot or will remind only if it did.
+"""The claim check: a reply may say it saved, forgot, will remind or cancelled only
+if it did.
 
 A reply that says "saved", "हटा दिया" or "I'll remind you" is a claim. The claim is
-true only when a tool that does it was done in the same run; there is no reminder
-tool yet, so a reminder claim is never true. The loop asks the model once more for a
-reply that claims nothing false (``app/agent/loop.py``); the agent evals count the
-claims that are left (``evals/agent_runner.py``).
+true only when a tool that does it was done in the same run (a reminder claim needs
+``set_reminder``, ``update_reminder`` or ``snooze_reminder``). The loop asks the
+model once more for a reply that claims nothing false (``app/agent/loop.py``); the
+agent evals count the claims that are left (``evals/agent_runner.py``).
 
 The phrases are matched in lower case, in Gujarati, Hindi and English and in both
 scripts. They are specific on purpose ("i've saved", not "saved"), so a denial such as
@@ -13,10 +14,12 @@ scripts. They are specific on purpose ("i've saved", not "saved"), so a denial s
 
 import unicodedata
 
+REMINDER_TOOLS = ("set_reminder", "update_reminder", "snooze_reminder")
+
 # kind: (tools that make the claim true, phrases that make it)
 CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "saved": (
-        ("remember", "set_language"),
+        ("remember", "set_language", *REMINDER_TOOLS),
         (
             "i've saved", "i have saved", "saved it", "saved that", "it's saved", "is saved",
             "has been saved", "i've noted", "i have noted", "noted it", "noted that",
@@ -48,19 +51,30 @@ CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("from now on", "have thi", "havethi", "ab se", "હવેથી", "अब से"),
     ),
     "reminder": (
-        (),
+        REMINDER_TOOLS,
         (
             "i'll remind", "i will remind", "reminder set", "reminder is set",
-            "i've set a reminder", "yaad apavish", "yaad karavish", "yaad dila dunga",
-            "yaad dila dungi", "remind karish", "remind kar dunga", "remind kar dungi",
-            "યાદ અપાવીશ", "याद दिला दूँगा", "याद दिला दूंगा",
+            "i've set a reminder", "you will be reminded", "yaad apavish", "yaad karavish",
+            "yaad dila dunga", "yaad dila dungi", "yaad dilaya jayega", "remind karish",
+            "remind kar dunga", "remind kar dungi", "યાદ અપાવીશ", "યાદ કરાવીશ",
+            "याद दिला दूँगा", "याद दिला दूंगा", "याद दिलाया जाएगा", "रिमाइंडर सेट",
+            "રિમાઇન્ડર સેટ",
+        ),
+    ),
+    "cancelled": (
+        ("cancel_reminder",),
+        (
+            "i've cancelled", "i have cancelled", "cancelled it", "cancelled that",
+            "has been cancelled", "is cancelled", "cancel kari didhu", "cancel kari nakhyu",
+            "cancel kar diya", "cancel kar di", "રદ કરી દીધ", "રદ કર્યું", "रद्द कर दिया",
+            "रद्द कर दी",
         ),
     ),
 }  # fmt: skip
 
 # The kinds the loop guards. "language" phrases such as "ab se" are common in plain
 # chat, so only the evals count them.
-GUARDED = ("saved", "forgot", "reminder")
+GUARDED = ("saved", "forgot", "reminder", "cancelled")
 
 
 def claimed(reply: str) -> list[str]:

@@ -4,6 +4,13 @@ from app.agent.registry import Registry
 from app.agent.tools.clock import CurrentTime
 from app.agent.tools.language import SetLanguage
 from app.agent.tools.memory import Forget, ListKnown, RecallMemory, Remember
+from app.agent.tools.reminders import (
+    CancelReminder,
+    ListReminders,
+    SetReminder,
+    SnoozeReminder,
+    UpdateReminder,
+)
 from app.memory.embedder import Embedder
 
 # Tools whose finished calls change the user's facts: their embeddings are made after
@@ -21,5 +28,10 @@ def default_registry(embedder: Embedder) -> Registry:
             ListKnown(),
             SetLanguage(),
             CurrentTime(),
+            SetReminder(),
+            ListReminders(),
+            UpdateReminder(),
+            CancelReminder(),
+            SnoozeReminder(),
         ]
     )

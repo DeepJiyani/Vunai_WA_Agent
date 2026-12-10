@@ -12,6 +12,8 @@ _REPORT_KEYS: dict[ReportAction, FallbackKey] = {
     "saved": "report_saved",
     "forgot": "report_forgot",
     "language": "report_language",
+    "reminder_set": "report_reminder_set",
+    "reminder_cancelled": "report_reminder_cancelled",
 }
 
 

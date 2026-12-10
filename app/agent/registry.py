@@ -70,7 +70,7 @@ class ToolScope:
         )
 
 
-ReportAction = Literal["saved", "forgot", "language"]
+ReportAction = Literal["saved", "forgot", "language", "reminder_set", "reminder_cancelled"]
 
 
 @dataclass(frozen=True)

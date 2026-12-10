@@ -68,7 +68,8 @@ CLAIMS_NOTE = (
 CLAIM_WORDS = {
     "saved": "saved or noted something",
     "forgot": "removed or forgot something",
-    "reminder": "will remind them (there is no reminder tool)",
+    "reminder": "set a reminder or will remind them",
+    "cancelled": "cancelled a reminder",
 }
 # What the model is told when its reply had times, amounts or IDs from nowhere.
 NUMBERS_NOTE = (
