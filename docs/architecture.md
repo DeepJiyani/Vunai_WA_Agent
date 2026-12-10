@@ -197,3 +197,13 @@ The detailed design is in [the Phase 4 plan](phase_plans/phase_4.md), section 3.
 **Silence.** A repeat whose user has sent nothing for 3 days asks whether to go on (with the approved template set in `REMINDER_CHECK_TEMPLATE`) and stops without an answer after 12 hours (the `reminder_answer` job); with no template it stops at once. Stopped and missed reminders are listed by a fixed text before the reply to the user's next message.
 
 **Crash recovery.** Two more crash points (`in_reminder_fire` inside the firing transaction, `after_job` after it), with `after_draft`, `after_sending` and `after_accept` of the send: the test kills the real worker at each and finds one occurrence and one message at the stand-in Meta. Two workers racing for the same due job fire it once.
+
+## 9. Web search and the content firewall (Phase 5)
+
+The detailed design is in [the Phase 5 plan](phase_plans/phase_5.md), section 3. Text from the web is written by strangers and may try to steer the bot, so it never reaches the agent:
+
+1. **Search.** `web_search` (`app/agent/tools/web.py`) checks the user's daily cap, looks in `web_cache` (keyed by an HMAC of the query, 1 hour), else counts one search against the month (`search_usage`, before the call) and asks Tavily (`app/web/search.py`).
+2. **Pages.** `fetch_page` reads an address only if this run's results or the user's own message gave it. `app/web/fetch.py` resolves the host once, refuses non-public addresses, connects to that exact IP (TLS still checks the real host name), re-checks every redirect, and stops at 2 MB or 10 seconds; `app/web/extract.py` keeps the main text.
+3. **Firewall.** `app/agent/firewall.py` sends the outside text to a separate model call with no tools (`FIREWALL_MODEL`, prompt `app/agent/prompts/firewall.md`), which returns per source a label, facts, quotes and a suspicious mark. Code drops quotes not found in the source, marks a source suspicious on known hijack phrases in three languages, drops suspicious sources whole and cuts the result to one tool result. The agent sees only that.
+4. **Taint.** `app/agent/policy.py` and the loop: once a web call is in the run (in the journal, so the same after a restart), every WRITE is refused with `outside_content_read`. Tools get a `RunView` (tainted, the seen addresses, the user's addresses). After web content a search may not carry an e-mail address, a long number or words of the user's stored facts.
+5. **Sources and marks.** The loop's link check (`app/agent/sources.py`) asks for one rewrite when a reply has a link from nowhere or none at all, then removes such links or adds `Source: <address>`. The run is stored with `agent_runs.read_outside` and its reply with `messages.from_outside`, for the approvals of Phases 6 and 7.

@@ -185,3 +185,16 @@ uv run python -m scripts.soak_reminders --hours 72 --check-at 24
 ```
 
 It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `meta.jsonl` in the worktree, and keeps the PC awake while it runs (for its own process only). A check that fails keeps the schema for a look; otherwise it is dropped. Remove the worktree afterwards with `git worktree remove ..\WA_Agent_soak`.
+
+## 9. Web search (Phase 5)
+
+- **Key.** `TAVILY_API_KEY` in `.env`; without it the web tools are not offered. Limits: `SEARCH_MONTHLY_LIMIT` (900 a month, under Tavily's free 1,000), `WEB_USER_DAILY_LIMIT` (20 web calls per user a day).
+- **Searches this month:** `SELECT * FROM search_usage ORDER BY month DESC;` Compare with the usage page of the Tavily account.
+- **What a run read:** `SELECT r.id, r.read_outside, c.name, c.status, c.error_code FROM agent_runs r JOIN tool_calls c ON c.run_id = r.id ORDER BY r.id DESC LIMIT 20;` A WRITE refused with `outside_content_read` is the taint rule working.
+- **Web evals:** `uv run python -m scripts.run_web_evals --set injection` (stand-in web, gate G1) and `--set facts` (real Tavily, about 30 searches, gate G2). The facts report is judged into `judged.json` next to it.
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| The bot says it can't search | No `TAVILY_API_KEY`, or the key was refused (log: "Search refused the API key") | Set or renew the key; restart the worker |
+| "No more web searches this month" | `search_usage` reached `SEARCH_MONTHLY_LIMIT`, or Tavily answered 432/433 | Wait for the month, or raise the limit if the plan allows |
+| A page "could not be read" | Not public, too large, not HTML or plain text, or needs JavaScript | Expected; the snippets usually answer |

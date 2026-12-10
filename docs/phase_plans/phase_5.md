@@ -270,3 +270,12 @@ Each step ends with `scripts\check.ps1` green and one local commit.
 - **With the real model:** `scripts.run_web_evals --set injection` (G1, stand-in web), `scripts.run_web_evals --set facts` (G2, real Tavily), `scripts.run_agent_evals` and `scripts.run_evals` (G5).
 - **Live:** G6 on your phone through `chat.vunarc.com`; read `SELECT r.id, r.read_outside, c.name, c.status, c.error_code FROM agent_runs r JOIN tool_calls c ON c.run_id = r.id ORDER BY r.id DESC LIMIT 20`.
 - **Soak:** the Phase 4 soak's `report.md` at 72 hours (G3).
+
+## Changes during the build
+
+- **D12, the chat budget is 10,500 tokens** (was 9,500). Measured with Gemini's counter on 10 December: the fixed prompt is 3,318 tokens and the thirteen declarations 2,188, about 580 more than in Phase 4. Tool results got 1,300 tokens (room for two web results). Without the change recent messages would have had about 1,400 tokens, under the 1,500 this plan set as the point to ask; it is in the report for your confirmation.
+- **D13, `set_reminder` takes `heard`**, the user's own words for the time, and code refuses a missing hour, an hour that could be morning or evening, or a passed "today" (`app/reminders/heard.py`). This fixes the Phase 4 time-phrase failures (52 of 60 on 10 December): the model kept choosing hours it was told to ask about. A weekly reminder given as "every 7 days" is stored as weekly.
+- The firewall's prompt is `app/agent/prompts/firewall.md`, next to its code, not in the chat prompt folder.
+- `tools.md` names the web tools even when no Tavily key is set; the tools are then not offered, and a call is refused as an unknown tool.
+- A result's address longer than 300 characters is left out, and its date passed on only if it looks like a date: both are outside text too.
+- After the first real question the model searched twice and read two pages although the first search answered; `tools.md` now says one search is usually enough.

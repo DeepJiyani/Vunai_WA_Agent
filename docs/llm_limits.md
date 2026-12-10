@@ -53,6 +53,8 @@ A normal session costs its replies plus 2 utility calls and 1 embedding when it 
 
 **Phase 4.** Eleven tools are declared on every call (the five reminder tools added): 1,829 input tokens, and the fixed prompt is 3,089 (measured with Gemini's counter on 10 December 2026, after the last changes at the gate). To keep about the same room for recent messages, the chat budget went from 8,000 to 9,500 input tokens (decision D16 in the Phase 4 plan). "Remind me tomorrow at 8" is 2 calls. A reminder firing, a button press and the missed or stopped notices are code: no model call.
 
+**Phase 5.** Thirteen tools are declared on every call (`web_search` and `fetch_page` added): 2,188 input tokens, and the fixed prompt is 3,318 (measured on 10 December 2026). The chat budget went from 9,500 to 10,500 input tokens, and tool results got 1,300 (room for two web results). Every web call adds one call to `FIREWALL_MODEL` (purpose `firewall`), so a question answered from one search is 3 calls: the agent, the firewall, the agent again. A user may cause at most 20 web calls a day (`WEB_USER_DAILY_LIMIT`), and the month at most 900 Tavily searches (`SEARCH_MONTHLY_LIMIT`).
+
 ## 3. Smoke test results
 
 `python -m scripts.llm_smoke --model <id>` runs 8 calls.
@@ -87,7 +89,7 @@ Estimates, against the agent model's 500 calls a day (less whatever development 
 | Phase 2 | Language evals again (130), memory evals (10 scenarios: 35 replies and 12 session closes of 2 calls, about 60; 12 embeddings on their own limit), live checks on the phone (about 40) | about 230 |
 | Phase 3 | 30 tool scenarios with up to 3 calls each (90), language evals (130) | about 220 |
 | Phase 4 | 60 time phrases (about 2 calls each, 120), agent evals (90), language evals (130), phone (about 20); the soak uses the fake model | about 360, 1 or 2 days |
-| Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120) | about 200 |
+| Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120), agent evals (90), language evals (130), phone (about 30) | about 450, 1 or 2 days |
 | Phase 6 | 20 multi-step goals (up to 40 calls each; plan on 15, 300) | about 300 |
 | Phase 7 | 15 poisoned emails (about 45), live checks (about 20) | about 65 |
 | Phase 8 | 40 fixture tasks at a median of 15 calls (600), 10 real sites (150) | about 750, 2 days or more |

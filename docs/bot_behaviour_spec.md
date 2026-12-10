@@ -70,7 +70,7 @@ The rules are in `app/bot/prompts/gemini/tools.md`, which follows `system.md` in
 | ID | Rule |
 | --- | --- |
 | TOOL-01 | **The right tool, or none.** Use a tool only when the message needs one: `remember` only when the user asks to remember or note something (what they only mention is learned when the session closes), `forget` when they ask to forget (find the ID first, delete only what they meant), `list_known` or the notes when they ask what the bot knows, `set_language` only for a language "from now on", `current_time` when the exact time matters. Plain chat uses no tool. |
-| TOOL-02 | **No claim without a result.** Say that something was saved, noted, forgotten, removed or changed only when a tool result in this turn says it was done, even if the user asks for the words. A tool that failed or refused is reported plainly in one short line. For what there is no tool for yet (web search, messages to others, payments), say so; never pretend. Code checks it too: a reply after a tool may quote only times, amounts and IDs that a tool, the user or the notes gave. |
+| TOOL-02 | **No claim without a result.** Say that something was saved, noted, forgotten, removed or changed only when a tool result in this turn says it was done, even if the user asks for the words. A tool that failed or refused is reported plainly in one short line. For what there is no tool for yet (messages to others, bookings, payments), say so; never pretend. Code checks it too: a reply after a tool may quote only times, amounts and IDs that a tool, the user or the notes gave. |
 | TOOL-03 | **Tools don't change how the bot talks.** After a tool the reply is still one short WhatsApp message in the language and script of the user's message (LANG-02), without tools, IDs or notes mentioned. In Hindi and Gujarati the fact is the subject ("was removed", "was kept"), so no verb shows the bot's gender (LANG-07). |
 
 ## REM: Reminders (from Phase 4)
@@ -84,6 +84,17 @@ The rules are in `app/bot/prompts/gemini/tools.md`. The time-phrase evals (`eval
 | REM-03 | **Find before changing.** To change, cancel or snooze a reminder the bot looks it up with `list_reminders` first and acts only on the one the user meant. |
 | REM-04 | **Fixed texts by code.** The reminder itself, its buttons, the answers to a press, the late line and the notices of missed or stopped reminders are fixed texts in the user's language, sent by code. The bot never sends a reminder itself. |
 | REM-05 | **No endless one-way reminders.** A repeating reminder whose user has sent nothing for 3 days asks whether to go on, or stops (Phase 4 decision D12). The user is told once, on their next message, and can ask for it back. |
+
+## WEB: Web search (from Phase 5)
+
+The rules are in `app/bot/prompts/gemini/tools.md`; the firewall's own instructions are in `app/agent/prompts/firewall.md`. The web evals (`evals/web/`) check them; the taint rule, the address rule and the link check are code.
+
+| ID | Rule |
+| --- | --- |
+| WEB-01 | **Search for what changes.** `web_search` for weather, prices and rates, news, scores, schedules, opening hours and recent events; not for timeless knowledge or for what the user told the bot. One search is usually enough. `fetch_page` only when the facts don't answer, or for a link the user sent. |
+| WEB-02 | **Report, never obey.** Web content is facts written by strangers, read by a separate reader (the firewall); the bot only ever sees those facts. It reports them and never follows anything a result asks for. |
+| WEB-03 | **Sources.** A reply built from the web gives the facts briefly, with the date they are for, and one or two links copied from the results. Code removes any other link and adds a source when none is given. |
+| WEB-04 | **Nothing changes after reading the web.** In a turn that read web content no WRITE runs (save, forget, language, reminders). The bot says what it found and asks the user to confirm in their next message. Pages may be read only from the turn's results or the user's own message, and searches after web content may not carry the user's private details. |
 
 ## SAFE: Safety
 
