@@ -35,6 +35,7 @@ from app.integrations.http import new_http_client
 from app.integrations.llm_limiter import LlmLimiter
 from app.integrations.whatsapp_client import WhatsAppClient
 from app.memory.embedder import Embedder
+from app.reminders.firing import FiringRules
 from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
 from app.worker.chat_worker import ChatWorker, WorkerConfig
@@ -147,7 +148,11 @@ async def _serve(
             wake,
             on_resume=listener.restart,
         )
-        every_handler = handlers(deps.embedder, retention_days=settings.MESSAGE_RETENTION_DAYS)
+        every_handler = handlers(
+            deps.embedder,
+            retention_days=settings.MESSAGE_RETENTION_DAYS,
+            firing=FiringRules(late_limit=timedelta(hours=settings.REMINDER_LATE_HOURS)),
+        )
         jobs_loop = JobsLoop(pool, every_handler, owner=f"{host}:{os.getpid()}")
         async with pool.acquire() as conn:
             await schedule_housekeeping(conn)

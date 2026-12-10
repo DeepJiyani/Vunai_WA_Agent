@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     AGENT_MAX_WORK_SECONDS: float = Field(
         default=90.0, ge=20, le=300, description="Working time of one agent run"
     )
+    REMINDER_LATE_HOURS: float = Field(
+        default=6.0, gt=0, le=48, description="A reminder later than this is missed, not sent"
+    )
     AGENT_DAILY_CALLS_PER_USER: int | None = Field(
         default=None, gt=0, description="Model calls a user may cause a day; unset = no cap"
     )

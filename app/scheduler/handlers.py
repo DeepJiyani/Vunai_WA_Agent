@@ -1,4 +1,4 @@
-"""Job handlers. There is one so far: daily housekeeping."""
+"""Job handlers: daily housekeeping, and the occurrences of reminders."""
 
 import functools
 
@@ -11,6 +11,7 @@ from app.db.repos import agent_runs, events, jobs, llm_calls, messages, outbound
 from app.db.repos.jobs import Job
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory.embedder import Embedder, embed_missing
+from app.reminders.firing import REMINDER_JOB, FiringRules, reminder_job
 from app.scheduler.jobs_loop import Finish, Handler
 
 logger = get_logger("scheduler.handlers")
@@ -71,10 +72,13 @@ async def housekeeping(
     return schedule_next
 
 
-def handlers(embedder: Embedder, *, retention_days: int) -> dict[str, Handler]:
+def handlers(
+    embedder: Embedder, *, retention_days: int, firing: FiringRules | None = None
+) -> dict[str, Handler]:
     """The handler of every job kind, with what it needs."""
     return {
         HOUSEKEEPING: functools.partial(
             housekeeping, embedder=embedder, retention_days=retention_days
-        )
+        ),
+        REMINDER_JOB: functools.partial(reminder_job, rules=firing or FiringRules()),
     }
