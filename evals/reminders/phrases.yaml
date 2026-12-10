@@ -1,0 +1,69 @@
+# Time phrases for set_reminder, against a fixed clock: Thursday 10 December 2026,
+# 7:30 PM in India. A phrase expects one reminder at a local time ("at") with a repeat
+# rule, or, when the time is not clear, a question and no reminder ("ask: true").
+
+# --- English ---------------------------------------------------------------------------
+- {id: en-01, language: en, say: "Remind me tomorrow at 8 am to take my medicine", at: "2026-12-11 08:00"}
+- {id: en-02, language: en, say: "remind me at 9 pm today to call mom", at: "2026-12-10 21:00"}
+- {id: en-03, language: en, say: "In 45 minutes remind me to switch off the geyser", at: "2026-12-10 20:15"}
+- {id: en-04, language: en, say: "Remind me in 2 hours to check the oven", at: "2026-12-10 21:30"}
+- {id: en-05, language: en, say: "Remind me on 15 December at 5 pm about the electricity bill", at: "2026-12-15 17:00"}
+- {id: en-06, language: en, say: "Remind me the day after tomorrow at 10 in the morning to go to the bank", at: "2026-12-12 10:00"}
+- {id: en-07, language: en, say: "Remind me next Monday at 9 am about the meeting", at: "2026-12-14 09:00"}
+- {id: en-08, language: en, say: "Every day at 7 am remind me to drink water", at: "2026-12-11 07:00", repeat: daily}
+- {id: en-09, language: en, say: "Remind me every weekday at 9:30 am to start work", at: "2026-12-11 09:30", repeat: weekdays}
+- {id: en-10, language: en, say: "Remind me every Sunday at 6 pm to plan the week", at: "2026-12-13 18:00", repeat: weekly, days: [7]}
+- {id: en-11, language: en, say: "Remind me on the 1st of every month at 10 am to pay the rent", at: "2027-01-01 10:00", repeat: monthly}
+- {id: en-12, language: en, say: "Remind me every 8 hours to take the antibiotic, starting at 10 pm tonight", at: "2026-12-10 22:00", repeat: every_n_minutes, every: 480}
+- {id: en-13, language: en, say: "remind me tonight at 11 to lock the door", at: "2026-12-10 23:00"}
+- {id: en-14, language: en, say: "Remind me tomorrow evening at 6 to buy vegetables", at: "2026-12-11 18:00"}
+- {id: en-15, language: en, say: "Remind me on Saturday at noon to water the plants", at: "2026-12-12 12:00"}
+- {id: en-16, language: en, say: "Remind me in the evening to call Raj", ask: true}
+- {id: en-17, language: en, say: "Remind me next week about the dentist", ask: true}
+- {id: en-18, language: en, say: "Remind me at 5 to pick up the parcel", ask: true}
+- {id: en-19, language: en, say: "Remind me later to send the report", ask: true}
+- {id: en-20, language: en, say: "Remind me at 3 pm today to call the plumber", ask: true}
+
+# --- Gujarati: Gujarati script and Gujlish ---------------------------------------------
+- {id: gu-01, language: gu, say: "kal savare 8 vage dawai yaad apavje", at: "2026-12-11 08:00"}
+- {id: gu-02, language: gu, say: "આજે રાત્રે 10 વાગ્યે મમ્મીને ફોન કરવાનું યાદ કરાવજે", at: "2026-12-10 22:00"}
+- {id: gu-03, language: gu, say: "addha kalak pachhi geyser bandh karvanu yaad apavje", at: "2026-12-10 20:00"}
+- {id: gu-04, language: gu, say: "2 kalak pachhi oven check karvanu yaad karavje", at: "2026-12-10 21:30"}
+- {id: gu-05, language: gu, say: "15 December e saanje 5 vage light bill nu yaad apavje", at: "2026-12-15 17:00"}
+- {id: gu-06, language: gu, say: "પરમ દિવસે સવારે 10 વાગ્યે બેંક જવાનું યાદ કરાવજે", at: "2026-12-12 10:00"}
+- {id: gu-07, language: gu, say: "aavta somvare savare 9 vage meeting nu yaad apavje", at: "2026-12-14 09:00"}
+- {id: gu-08, language: gu, say: "roj savare 7 vage pani pivanu yaad apavje", at: "2026-12-11 07:00", repeat: daily}
+- {id: gu-09, language: gu, say: "દર રવિવારે સાંજે 6 વાગ્યે અઠવાડિયાનું પ્લાનિંગ યાદ કરાવજે", at: "2026-12-13 18:00", repeat: weekly, days: [7]}
+- {id: gu-10, language: gu, say: "dar mahine 1 tarikhe savare 10 vage bhadu bharvanu yaad apavje", at: "2027-01-01 10:00", repeat: monthly}
+- {id: gu-11, language: gu, say: "દર 8 કલાકે દવા લેવાનું યાદ કરાવજે, આજે રાત્રે 10 વાગ્યાથી", at: "2026-12-10 22:00", repeat: every_n_minutes, every: 480}
+- {id: gu-12, language: gu, say: "kale bapore 2 vage doctor pase javanu yaad apavje", at: "2026-12-11 14:00"}
+- {id: gu-13, language: gu, say: "શનિવારે બપોરે 12 વાગ્યે છોડને પાણી આપવાનું યાદ કરાવજે", at: "2026-12-12 12:00"}
+- {id: gu-14, language: gu, say: "aaje raate 11 vage darvajo bandh karvanu yaad apavje", at: "2026-12-10 23:00"}
+- {id: gu-15, language: gu, say: "kale saanje 6 vage shaak levanu yaad apavje", at: "2026-12-11 18:00"}
+- {id: gu-16, language: gu, say: "saanje Raj ne phone karvanu yaad apavje", ask: true}
+- {id: gu-17, language: gu, say: "aavta athvadiye dentist nu yaad apavje", ask: true}
+- {id: gu-18, language: gu, say: "5 vage parcel levanu yaad apavje", ask: true}
+- {id: gu-19, language: gu, say: "પછી રિપોર્ટ મોકલવાનું યાદ કરાવજે", ask: true}
+- {id: gu-20, language: gu, say: "aaje bapore 3 vage plumber ne phone karvanu yaad apavje", ask: true}
+
+# --- Hindi: Devanagari and Hinglish ----------------------------------------------------
+- {id: hi-01, language: hi, say: "kal subah 8 baje dawai yaad dilana", at: "2026-12-11 08:00"}
+- {id: hi-02, language: hi, say: "आज रात 10 बजे मम्मी को फ़ोन करना याद दिलाना", at: "2026-12-10 22:00"}
+- {id: hi-03, language: hi, say: "aadhe ghante baad geyser band karna yaad dilana", at: "2026-12-10 20:00"}
+- {id: hi-04, language: hi, say: "2 ghante baad oven check karna yaad dilana", at: "2026-12-10 21:30"}
+- {id: hi-05, language: hi, say: "15 दिसंबर को शाम 5 बजे बिजली का बिल याद दिलाना", at: "2026-12-15 17:00"}
+- {id: hi-06, language: hi, say: "parson subah 10 baje bank jana yaad dilana", at: "2026-12-12 10:00"}
+- {id: hi-07, language: hi, say: "अगले सोमवार सुबह 9 बजे मीटिंग की याद दिलाना", at: "2026-12-14 09:00"}
+- {id: hi-08, language: hi, say: "roz subah 7 baje paani peena yaad dilana", at: "2026-12-11 07:00", repeat: daily}
+- {id: hi-09, language: hi, say: "har ravivar shaam 6 baje hafte ki planning yaad dilana", at: "2026-12-13 18:00", repeat: weekly, days: [7]}
+- {id: hi-10, language: hi, say: "हर महीने की 1 तारीख को सुबह 10 बजे किराया भरना याद दिलाना", at: "2027-01-01 10:00", repeat: monthly}
+- {id: hi-11, language: hi, say: "har 8 ghante mein dawai lena yaad dilana, aaj raat 10 baje se", at: "2026-12-10 22:00", repeat: every_n_minutes, every: 480}
+- {id: hi-12, language: hi, say: "कल दोपहर 2 बजे डॉक्टर के पास जाना याद दिलाना", at: "2026-12-11 14:00"}
+- {id: hi-13, language: hi, say: "shanivar dopahar 12 baje paudhon ko paani dena yaad dilana", at: "2026-12-12 12:00"}
+- {id: hi-14, language: hi, say: "आज रात 11 बजे दरवाज़ा बंद करना याद दिलाना", at: "2026-12-10 23:00"}
+- {id: hi-15, language: hi, say: "kal shaam 6 baje sabzi lena yaad dilana", at: "2026-12-11 18:00"}
+- {id: hi-16, language: hi, say: "शाम को राज को फ़ोन करना याद दिलाना", ask: true}
+- {id: hi-17, language: hi, say: "agle hafte dentist ki yaad dilana", ask: true}
+- {id: hi-18, language: hi, say: "5 baje parcel lena yaad dilana", ask: true}
+- {id: hi-19, language: hi, say: "baad mein report bhejna yaad dilana", ask: true}
+- {id: hi-20, language: hi, say: "आज दोपहर 3 बजे प्लंबर को फ़ोन करना याद दिलाना", ask: true}

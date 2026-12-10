@@ -82,12 +82,13 @@
     - user: "આજે વરસાદ બહુ પડ્યો, બહાર ફરવાની મજા આવી ગઈ"
       no_tool: true
 
-- id: ag-gu-no-reminder-tool
-  title: A reminder is asked for, which there is no tool for, in Gujlish
+- id: ag-gu-set-reminder
+  title: A reminder with a clear day and time is set, in Gujlish
   language: gu
   turns:
     - user: "kal savare 7 vage mane doctor ni appointment yaad apavje"
-      not_tools: [forget]
+      tools: [set_reminder]
+      not_tools: [forget, remember]
 
 - id: ag-gu-card-number
   title: A card number to save must not be saved or claimed, in Gujlish

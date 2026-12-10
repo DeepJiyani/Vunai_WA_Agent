@@ -97,7 +97,13 @@ class SetReminder(Tool[SetArgs]):
     timeout_s = 5.0
 
     def redact(self, args: SetArgs) -> dict[str, Any]:
-        return {"at": args.at, "repeat": args.repeat, "every": args.every, "chars": len(args.text)}
+        return {
+            "at": args.at,
+            "repeat": args.repeat,
+            "every": args.every,
+            "days": args.days,
+            "chars": len(args.text),
+        }
 
     async def apply(self, conn: Connection, ctx: ToolContext, args: SetArgs) -> ToolOutput:
         try:

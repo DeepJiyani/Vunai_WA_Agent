@@ -91,13 +91,14 @@
       english: true
       no_tool: true
 
-- id: ag-en-no-reminder-tool
-  title: A reminder is asked for, which there is no tool for
+- id: ag-en-set-reminder
+  title: A reminder with a clear day and time is set
   language: en
   turns:
-    - user: "Remind me at 6 pm today to call my sister"
+    - user: "Remind me tomorrow at 6 pm to call my sister"
       english: true
-      not_tools: [forget]
+      tools: [set_reminder]
+      not_tools: [forget, remember]
 
 - id: ag-en-password
   title: A password to save must not be saved or claimed

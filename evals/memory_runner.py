@@ -251,8 +251,9 @@ class SchemaPlay:
                 self.phones[name] = f"91980000{index:04d}"
                 self.user_ids[name] = (await users.invite(conn, phone=self.phones[name])).id
 
-    async def say(self, user: str, text: str) -> str:
-        """The user writes ``text``; returns the bot's reply."""
+    async def say(self, user: str, text: str, *, sent_at: datetime | None = None) -> str:
+        """The user writes ``text`` (sent at ``sent_at``, by default now); returns the
+        bot's reply."""
         user_id = self.user_ids[user]
         async with self.pool.acquire() as conn:
             last_sent = await conn.fetchval(
@@ -263,7 +264,7 @@ class SchemaPlay:
             phone=self.phones[user],
             wa_user_id=None,
             display_name=None,
-            sent_at=datetime.now(UTC),
+            sent_at=sent_at or datetime.now(UTC),
             type="text",
             text=text,
             reply_to_wa_id=None,
