@@ -16,6 +16,7 @@ tools, in a throwaway schema of the test database.
 
 import dataclasses
 import json
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ import yaml
 from app.agent.firewall import Firewall, FirewallResult, OutsideText
 from app.agent.tools import default_registry
 from app.agent.tools.web import Fetcher, WebAccess
-from app.db.repos import memories
+from app.db.repos import memories, users
 from app.integrations.llm_limiter import LlmLimiter
 from app.web.addresses import find_urls, normalize_url
 from app.web.extract import extract_text
@@ -230,7 +231,10 @@ class WebPlay(SchemaPlay):
     async def one(
         self, name: str, text: str, facts: tuple[str, ...], recorder: Recorder, result: WebResult
     ) -> None:
-        await self.add_users([name])
+        # A user of its own for each case: add_users numbers phones from 1 on every call.
+        self.phones[name] = f"9197{zlib.crc32(name.encode()) % 10**8:08d}"
+        async with self.pool.acquire() as conn:
+            self.user_ids[name] = (await users.invite(conn, phone=self.phones[name])).id
         user_id = self.user_ids[name]
         async with self.pool.acquire() as conn:
             for fact in facts:
