@@ -151,7 +151,13 @@ async def _serve(
         every_handler = handlers(
             deps.embedder,
             retention_days=settings.MESSAGE_RETENTION_DAYS,
-            firing=FiringRules(late_limit=timedelta(hours=settings.REMINDER_LATE_HOURS)),
+            firing=FiringRules(
+                late_limit=timedelta(hours=settings.REMINDER_LATE_HOURS),
+                silence=timedelta(days=settings.REMINDER_SILENCE_DAYS),
+                answer_time=timedelta(hours=settings.REMINDER_ANSWER_HOURS),
+                check_template=settings.REMINDER_CHECK_TEMPLATE,
+            ),
+            stopped_keep_days=settings.REMINDER_STOPPED_KEEP_DAYS,
         )
         jobs_loop = JobsLoop(pool, every_handler, owner=f"{host}:{os.getpid()}")
         async with pool.acquire() as conn:

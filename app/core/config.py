@@ -126,6 +126,20 @@ class Settings(BaseSettings):
     REMINDER_LATE_HOURS: float = Field(
         default=6.0, gt=0, le=48, description="A reminder later than this is missed, not sent"
     )
+    REMINDER_SILENCE_DAYS: float = Field(
+        default=3.0, gt=0, description="A repeat asks whether to go on after this much silence"
+    )
+    REMINDER_ANSWER_HOURS: float = Field(
+        default=12.0, gt=0, description="No answer to that question in this time stops it"
+    )
+    REMINDER_STOPPED_KEEP_DAYS: int = Field(
+        default=30, ge=1, description="A stopped reminder is deleted after this many days"
+    )
+    REMINDER_CHECK_TEMPLATE: str = Field(
+        default="",
+        description="The approved template that asks whether to go on (reminder_check_v1); "
+        "empty: not approved yet, and a silent repeat stops without asking",
+    )
     AGENT_DAILY_CALLS_PER_USER: int | None = Field(
         default=None, gt=0, description="Model calls a user may cause a day; unset = no cap"
     )

@@ -7,11 +7,17 @@ import asyncpg
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import agent_runs, events, jobs, llm_calls, messages, outbound
+from app.db.repos import agent_runs, events, jobs, llm_calls, messages, outbound, reminders
 from app.db.repos.jobs import Job
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory.embedder import Embedder, embed_missing
-from app.reminders.firing import REMINDER_JOB, FiringRules, reminder_job
+from app.reminders.firing import (
+    ANSWER_JOB,
+    REMINDER_JOB,
+    FiringRules,
+    answer_job,
+    reminder_job,
+)
 from app.scheduler.jobs_loop import Finish, Handler
 
 logger = get_logger("scheduler.handlers")
@@ -28,7 +34,12 @@ async def schedule_housekeeping(conn: Connection, *, in_seconds: float = 0) -> N
 
 
 async def housekeeping(
-    pool: asyncpg.Pool, job: Job, *, embedder: Embedder, retention_days: int
+    pool: asyncpg.Pool,
+    job: Job,
+    *,
+    embedder: Embedder,
+    retention_days: int,
+    stopped_keep_days: int = 30,
 ) -> Finish:
     """Tidy the model-call records, delete what is older than the retention time,
     embed the facts that have no vector of the current model, then schedule
@@ -49,14 +60,20 @@ async def housekeeping(
         old_texts = await outbound.delete_older_than(conn, days=retention_days)
         old_events = await events.delete_handled_older_than(conn, days=retention_days)
         old_runs = await agent_runs.delete_finished_older_than(conn, days=retention_days)
+        old_reminders = await reminders.delete_closed(
+            conn, stopped_days=stopped_keep_days, closed_days=retention_days
+        )
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
-        "%s fixed texts, %s inbox entries without a message, %s agent runs",
+        "%s fixed texts, %s inbox entries without a message, %s agent runs, %s reminders "
+        "(stopped ones after %s days)",
         retention_days,
         old_messages,
         old_texts,
         old_events,
         old_runs,
+        old_reminders,
+        stopped_keep_days,
     )
     try:
         embedded = await embed_missing(pool, embedder)
@@ -73,12 +90,20 @@ async def housekeeping(
 
 
 def handlers(
-    embedder: Embedder, *, retention_days: int, firing: FiringRules | None = None
+    embedder: Embedder,
+    *,
+    retention_days: int,
+    firing: FiringRules | None = None,
+    stopped_keep_days: int = 30,
 ) -> dict[str, Handler]:
     """The handler of every job kind, with what it needs."""
     return {
         HOUSEKEEPING: functools.partial(
-            housekeeping, embedder=embedder, retention_days=retention_days
+            housekeeping,
+            embedder=embedder,
+            retention_days=retention_days,
+            stopped_keep_days=stopped_keep_days,
         ),
         REMINDER_JOB: functools.partial(reminder_job, rules=firing or FiringRules()),
+        ANSWER_JOB: answer_job,
     }

@@ -19,6 +19,12 @@ TextKey = Literal[
     "snoozed",
     "not_active",
     "missed_heading",
+    "check",
+    "button_yes",
+    "button_no",
+    "kept",
+    "stopped_now",
+    "stopped_heading",
 ]
 
 TEXTS: dict[TextKey, dict[Language, str]] = {
@@ -60,6 +66,33 @@ TEXTS: dict[TextKey, dict[Language, str]] = {
         "en": "The system was off for a while, so these reminders were missed:",
         "gu": "સિસ્ટમ થોડો સમય બંધ હતી, એટલે આ રિમાઇન્ડર ચૂકી જવાયા:",
         "hi": "सिस्टम कुछ देर बंद था, इसलिए ये रिमाइंडर छूट गए:",
+    },
+    # The 3-day question (the same words as the reminder_check_v1 template), its two
+    # buttons, and the answers to them. Drafts, waiting for the user's approval.
+    "check": {
+        "en": "Reminder: {text}\n\nThere has been no message from you for a few days. "
+        "Do you want to keep getting this reminder?",
+        "gu": "રિમાઇન્ડર: {text}\n\nથોડા દિવસથી તમારો કોઈ મેસેજ આવ્યો નથી. શું આ રિમાઇન્ડર ચાલુ રાખવું છે?",
+        "hi": "रिमाइंडर: {text}\n\nकुछ दिनों से आपका कोई मैसेज नहीं आया। क्या यह रिमाइंडर जारी रखना है?",
+    },
+    "button_yes": {"en": "Yes, keep it", "gu": "હા, ચાલુ રાખો", "hi": "हाँ, जारी रखें"},
+    "button_no": {"en": "No, stop it", "gu": "ના, બંધ કરો", "hi": "नहीं, बंद करें"},
+    "kept": {
+        "en": "Okay, the reminder continues.",
+        "gu": "ઠીક છે, રિમાઇન્ડર ચાલુ રહેશે.",
+        "hi": "ठीक है, रिमाइंडर जारी रहेगा।",
+    },
+    "stopped_now": {
+        "en": "Okay, this reminder is stopped. Ask any time to start it again.",
+        "gu": "ઠીક છે, આ રિમાઇન્ડર બંધ કર્યું. ફરી શરૂ કરવું હોય ત્યારે કહેજો.",
+        "hi": "ठीक है, यह रिमाइंडर बंद कर दिया गया। फिर से शुरू करना हो तो बताइए।",
+    },
+    # On the next message after a question got no answer; a line per reminder follows.
+    "stopped_heading": {
+        "en": "These reminders were stopped because there was no answer. "
+        "Ask any time to start one again:",
+        "gu": "જવાબ ન મળ્યો એટલે આ રિમાઇન્ડર બંધ કર્યા. ફરી શરૂ કરવું હોય ત્યારે કહેજો:",
+        "hi": "जवाब नहीं मिला, इसलिए ये रिमाइंडर बंद कर दिए गए। फिर से शुरू करना हो तो बताइए:",
     },
 }
 

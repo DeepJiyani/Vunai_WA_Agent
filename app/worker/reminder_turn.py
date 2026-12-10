@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import conversations, events, messages, outbound, reminders
+from app.db.repos import conversations, events, jobs, messages, outbound, reminders
 from app.db.repos.conversations import Claim
 from app.db.repos.events import Event
 from app.db.repos.messages import Inbound
@@ -28,7 +28,7 @@ from app.db.repos.users import Language, User
 from app.messaging.content import Button, Content, Template, template_param
 from app.messaging.fallbacks import clock_time, language_for
 from app.messaging.outbound import Outbox
-from app.reminders.firing import DUE_EVENT, schedule_occurrence
+from app.reminders.firing import DUE_EVENT, answer_key, go_on, schedule_occurrence
 from app.reminders.schedule import to_local
 from app.reminders.texts import TextKey, text
 
@@ -38,10 +38,10 @@ if TYPE_CHECKING:
 logger = get_logger("worker.reminder_turn")
 
 REMINDER_TEMPLATE = "reminder_v1"
-_PRESS = re.compile(r"^rem:(\d+):(done|s10|s60)$")
+_PRESS = re.compile(r"^(?:rem:(\d+):(done|s10|s60)|chk:(\d+):(yes|no))$")
 SNOOZES = {"s10": timedelta(minutes=10), "s60": timedelta(hours=1)}
 
-Action = Literal["done", "s10", "s60"]
+Action = Literal["done", "s10", "s60", "yes", "no"]
 BUTTONS: tuple[tuple[Action, TextKey], ...] = (
     ("done", "button_done"),
     ("s10", "button_snooze_10"),
@@ -66,13 +66,26 @@ def press_of(message: Inbound) -> Press | None:
     match = _PRESS.match(button_id)
     if match is None:
         return None
-    return Press(int(match.group(1)), cast(Action, match.group(2)))
+    occurrence, action = match.group(1, 2) if match.group(1) else match.group(3, 4)
+    return Press(int(occurrence), cast(Action, action))
 
 
 def reminder_language(user: User, reminder_text: str) -> Language:
     """The language of a reminder's fixed words: the user's setting, else the script
     of the reminder's own text."""
     return language_for(user.language, reminder_text)
+
+
+def check_message(
+    reminder: Reminder, occurrence: Occurrence, language: Language, template: str
+) -> tuple[str, Content]:
+    """The question whether to go on, with Yes and No: as buttons inside the window, as
+    the template's quick replies outside it (where it nearly always is)."""
+    body = text("check", language, text=reminder.text)
+    yes, no = f"chk:{occurrence.id}:yes", f"chk:{occurrence.id}:no"
+    buttons = (Button(yes, text("button_yes", language)), Button(no, text("button_no", language)))
+    check = Template(template, language, (template_param(reminder.text),), (yes, no))
+    return body, Content(buttons=buttons, template=check)
 
 
 def reminder_message(
@@ -137,9 +150,12 @@ async def _write_due(deps: "TurnDeps", claim: Claim, user: User, event: Event) -
         )
         draft = None
         if occurrence is not None and reminder is not None and reminder.status != "cancelled":
-            body, content = reminder_message(
-                reminder, occurrence, reminder_language(user, reminder.text)
-            )
+            language = reminder_language(user, reminder.text)
+            check_template = (event.payload or {}).get("check_template")
+            if occurrence.outcome == "asked" and isinstance(check_template, str):
+                body, content = check_message(reminder, occurrence, language, check_template)
+            else:
+                body, content = reminder_message(reminder, occurrence, language)
             message_id = await messages.insert_reply(conn, user_id=user.id, text=body)
             draft = await outbound.create_draft(
                 conn,
@@ -187,6 +203,20 @@ async def _apply(
     language: Language,
 ) -> str | None:
     """The change a press makes, and the fixed answer to it (None: nothing to say)."""
+    if press.action in ("yes", "no"):
+        # Only the question that is still open counts; a late answer changes nothing.
+        if reminder.status != "asking" or occurrence.outcome != "asked":
+            return text("not_active", language)
+        latest = await reminders.latest_occurrence(conn, reminder.id)
+        if latest is None or latest.id != occurrence.id:
+            return text("not_active", language)
+        if press.action == "yes":
+            await go_on(conn, reminder, occurrence.id, now)
+            return text("kept", language)
+        await jobs.cancel_pending(conn, answer_key(occurrence.id))
+        await reminders.stop(conn, reminder.id, "no")
+        await reminders.mark_stop_told(conn, [reminder.id])  # this answer tells them
+        return text("stopped_now", language)
     if reminder.status in ("cancelled", "stopped"):
         return text("not_active", language)
     if press.action == "done":
@@ -200,19 +230,29 @@ async def _apply(
 
 async def tell_missed(deps: "TurnDeps", claim: Claim, user: User, outbox: Outbox) -> None:
     """Before the reply to the user's message: list, once, the reminders that were
-    missed while the system was off."""
+    missed while the system was off, and those stopped because a question whether to
+    go on got no answer."""
     async with conversations.fenced(deps.pool, claim) as (conn, _):
         missed = await reminders.untold_missed(conn, user.id)
-        if not missed:
-            return
-        language = reminder_language(user, missed[0][1])
-        lines = [text("missed_heading", language)]
-        for occurrence, reminder_text in missed:
-            local = to_local(occurrence.due_at, user.timezone)
-            when = f"{local.day} {local:%b}, {clock_time(occurrence.due_at, user.timezone)}"
-            lines.append(f"- {reminder_text} ({when})")
-        await reminders.mark_told(conn, [occurrence.id for occurrence, _ in missed])
-        draft = await outbound.create_draft(
-            conn, user_id=user.id, kind="notice", body="\n".join(lines)
-        )
-    await outbox.send(draft)
+        stopped = await reminders.untold_stopped(conn, user.id)
+        notices: list[str] = []
+        if missed:
+            language = reminder_language(user, missed[0][1])
+            lines = [text("missed_heading", language)]
+            for occurrence, reminder_text in missed:
+                local = to_local(occurrence.due_at, user.timezone)
+                when = f"{local.day} {local:%b}, {clock_time(occurrence.due_at, user.timezone)}"
+                lines.append(f"- {reminder_text} ({when})")
+            notices.append("\n".join(lines))
+            await reminders.mark_told(conn, [occurrence.id for occurrence, _ in missed])
+        if stopped:
+            language = reminder_language(user, stopped[0].text)
+            lines = [text("stopped_heading", language), *(f"- {r.text}" for r in stopped)]
+            notices.append("\n".join(lines))
+            await reminders.mark_stop_told(conn, [r.id for r in stopped])
+        drafts = [
+            await outbound.create_draft(conn, user_id=user.id, kind="notice", body=notice)
+            for notice in notices
+        ]
+    for draft in drafts:
+        await outbox.send(draft)

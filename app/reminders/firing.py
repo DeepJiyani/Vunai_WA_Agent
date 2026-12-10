@@ -31,6 +31,7 @@ from app.scheduler.jobs_loop import Finish
 logger = get_logger("reminders.firing")
 
 REMINDER_JOB = "reminder"
+ANSWER_JOB = "reminder_answer"  # the end of the wait for Yes or No
 DUE_EVENT = "reminder_due"
 LATE_NOTE_AFTER = timedelta(minutes=5)  # later than this, the message says it is late
 
@@ -38,6 +39,13 @@ LATE_NOTE_AFTER = timedelta(minutes=5)  # later than this, the message says it i
 @dataclass(frozen=True)
 class FiringRules:
     late_limit: timedelta = timedelta(hours=6)  # later than this, an occurrence is missed
+    # A repeat that the user has not written for this long asks whether to go on, and
+    # stops if no answer comes within ``answer_time``.
+    silence: timedelta = timedelta(days=3)
+    answer_time: timedelta = timedelta(hours=12)
+    # The approved template that asks; empty until Meta approves it, and then a silent
+    # repeat stops without asking (and the user is told when they next write).
+    check_template: str = ""
 
 
 def job_key(reminder_id: int, due_at: datetime, *, snoozed: bool = False) -> str:
@@ -95,6 +103,9 @@ async def fire(conn: Connection, payload: dict[str, Any], rules: FiringRules) ->
         outcome = "missed"
     elif lateness > LATE_NOTE_AFTER:
         outcome = "late"
+    if outcome != "missed" and not snoozed and await _silent(conn, reminder, now, rules):
+        await ask_or_stop(conn, reminder, due_at, now, rules)
+        return
     occurrence = await reminders.add_occurrence(
         conn,
         reminder_id=reminder.id,
@@ -122,6 +133,84 @@ async def fire(conn: Connection, payload: dict[str, Any], rules: FiringRules) ->
     )
     if not snoozed:
         await advance(conn, reminder, now)
+
+
+async def _silent(conn: Connection, reminder: Reminder, now: datetime, rules: FiringRules) -> bool:
+    """Whether a repeat has gone ``rules.silence`` without any message from the user (a
+    button press counts as a message)."""
+    if not reminder.repeat.repeats:
+        return False
+    last = await conn.fetchval(
+        "SELECT last_user_message_at FROM conversations WHERE user_id = $1", reminder.user_id
+    )
+    return now - max(last or reminder.created_at, reminder.created_at) >= rules.silence
+
+
+def answer_key(occurrence_id: int) -> str:
+    return f"reminder-answer:{occurrence_id}"
+
+
+async def ask_or_stop(
+    conn: Connection, reminder: Reminder, due_at: datetime, now: datetime, rules: FiringRules
+) -> None:
+    """The user has been silent: this occurrence asks whether to go on (Yes / No), and
+    nothing more is sent until the answer, or for ``rules.answer_time``. Without an
+    approved template there is no way to ask, so the reminder stops at once."""
+    if not rules.check_template:
+        await reminders.stop(conn, reminder.id, "no_answer")
+        logger.info("Reminder %s stopped: no answer possible without the template", reminder.id)
+        return
+    occurrence = await reminders.add_occurrence(
+        conn, reminder_id=reminder.id, user_id=reminder.user_id, due_at=due_at, outcome="asked"
+    )
+    if occurrence is None:
+        return  # asked before
+    await events.insert(
+        conn,
+        user_id=reminder.user_id,
+        kind=DUE_EVENT,
+        payload={"occurrence_id": occurrence.id, "check_template": rules.check_template},
+        dedupe_key=f"occurrence:{occurrence.id}",
+    )
+    until = now + rules.answer_time
+    await reminders.start_asking(conn, reminder.id, until)
+    await jobs.schedule(
+        conn,
+        kind=ANSWER_JOB,
+        at=until,
+        user_id=reminder.user_id,
+        payload={"reminder_id": reminder.id, "occurrence_id": occurrence.id},
+        dedupe_key=answer_key(occurrence.id),
+    )
+    logger.info("Reminder %s: occurrence %s asks whether to go on", reminder.id, occurrence.id)
+
+
+async def answer_job(pool: asyncpg.Pool, job: Job) -> Finish:
+    """The handler of the answer deadline: a reminder still asking stops."""
+
+    async def finish(conn: Connection) -> None:
+        payload = job.payload or {}
+        reminder = await reminders.get(conn, int(payload["reminder_id"]), lock=True)
+        if reminder is not None and reminder.status == "asking":
+            await reminders.stop(conn, reminder.id, "no_answer")
+            logger.info("Reminder %s stopped: no answer", reminder.id)
+
+    return finish
+
+
+async def go_on(conn: Connection, reminder: Reminder, occurrence_id: int, now: datetime) -> None:
+    """Yes: the reminder goes on from its next occurrence after now."""
+    await jobs.cancel_pending(conn, answer_key(occurrence_id))
+    await reminders.reschedule(
+        conn,
+        reminder.id,
+        text=reminder.text,
+        first_local=reminder.first_local,
+        repeat=reminder.repeat,
+        next_at=None,
+        status="active",
+    )
+    await advance(conn, reminder, now)
 
 
 async def advance(conn: Connection, reminder: Reminder, now: datetime) -> None:
