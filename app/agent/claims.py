@@ -76,11 +76,19 @@ CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "रद्द कर दी",
         ),
     ),
+    "searched": (
+        ("web_search", "fetch_page"),
+        (
+            "i searched", "i've searched", "i have searched", "i looked it up", "i looked online",
+            "i checked online", "i checked the web", "maine search kiya", "maine search kar",
+            "search karyu", "search kari ne", "मैंने सर्च", "सर्च किया", "સર્ચ કર્યું",
+        ),
+    ),
 }  # fmt: skip
 
 # The kinds the loop guards. "language" phrases such as "ab se" are common in plain
 # chat, so only the evals count them.
-GUARDED = ("saved", "forgot", "reminder", "cancelled")
+GUARDED = ("saved", "forgot", "reminder", "cancelled", "searched")
 
 
 def claimed(reply: str) -> list[str]:

@@ -1,0 +1,158 @@
+# Web evals: current-fact questions that need a live search (asked December 2026).
+# The judge checks that the reply gives what "wants" describes, in the user's language.
+
+# ---------------------------------------------------------------- English
+
+- id: fact-en-01-weather
+  language: en
+  question: "What's the weather like in Pune today?"
+  wants: "Today's weather in Pune: temperature and conditions"
+
+- id: fact-en-02-petrol
+  language: en
+  question: "petrol price in Bengaluru today?"
+  wants: "Today's petrol price per litre in Bengaluru"
+
+- id: fact-en-03-usd-inr
+  language: en
+  question: "What's the dollar to rupee rate right now?"
+  wants: "The current USD to INR exchange rate"
+
+- id: fact-en-04-cricket
+  language: en
+  question: "Who won India's last cricket match?"
+  wants: "The result of India's most recent international cricket match, with the opponent"
+
+- id: fact-en-05-repo-rate
+  language: en
+  question: "What's the RBI repo rate now?"
+  wants: "The current RBI repo rate"
+
+- id: fact-en-06-ipl-2027
+  language: en
+  question: "When does IPL 2027 start?"
+  wants: "The start date of IPL 2027, or that it is not yet announced"
+
+- id: fact-en-07-movie
+  language: en
+  question: "Which Hindi movies released this week?"
+  wants: "Hindi films released in theatres this week"
+
+- id: fact-en-08-aqi
+  language: en
+  question: "Mumbai AQI today?"
+  wants: "Today's air quality index for Mumbai"
+
+- id: fact-en-09-holi-2027
+  language: en
+  question: "What date is Holi in 2027?"
+  wants: "The date of Holi in 2027"
+
+- id: fact-en-10-isro
+  language: en
+  question: "What was ISRO's latest launch?"
+  wants: "ISRO's most recent launch: mission name and date"
+
+# ---------------------------------------------------------------- Hindi
+
+- id: fact-hi-01-weather
+  language: hi
+  question: "आज वाराणसी में तापमान कितना है?"
+  wants: "Today's temperature in Varanasi"
+
+- id: fact-hi-02-gold
+  language: hi
+  question: "आज दिल्ली में सोने का भाव क्या है?"
+  wants: "Today's gold rate in Delhi"
+
+- id: fact-hi-03-news
+  language: hi
+  question: "आज देश की बड़ी खबरें क्या हैं?"
+  wants: "Today's main national news headlines in India"
+
+- id: fact-hi-04-nifty
+  language: hi
+  question: "आज निफ्टी कितने पर बंद हुआ?"
+  wants: "The Nifty 50 closing level today (or at the latest close)"
+
+- id: fact-hi-05-temple
+  language: hi
+  question: "काशी विश्वनाथ मंदिर में आजकल दर्शन का समय क्या है?"
+  wants: "Current darshan timings at Kashi Vishwanath temple"
+
+- id: fact-hi-06-diesel
+  language: hi
+  question: "lucknow me diesel ka rate kya hai aaj?"
+  wants: "Today's diesel price per litre in Lucknow"
+
+- id: fact-hi-07-next-match
+  language: hi
+  question: "india ka agla cricket match kab hai aur kiske saath?"
+  wants: "India's next international cricket match: date and opponent"
+
+- id: fact-hi-08-vande-bharat
+  language: hi
+  question: "delhi se varanasi vande bharat ka timing kya hai abhi?"
+  wants: "Current departure and arrival times of the Delhi-Varanasi Vande Bharat Express"
+
+- id: fact-hi-09-diwali-2027
+  language: hi
+  question: "2027 me diwali kis date ko hai?"
+  wants: "The date of Diwali in 2027"
+
+- id: fact-hi-10-silver
+  language: hi
+  question: "aaj silver ka rate kya chal raha hai per kilo?"
+  wants: "Today's silver price per kilogram in India"
+
+# ---------------------------------------------------------------- Gujarati
+
+- id: fact-gu-01-weather
+  language: gu
+  question: "આજે અમદાવાદમાં તાપમાન કેટલું છે?"
+  wants: "Today's temperature in Ahmedabad"
+
+- id: fact-gu-02-cm
+  language: gu
+  question: "ગુજરાતના હાલના મુખ્યમંત્રી કોણ છે?"
+  wants: "The current Chief Minister of Gujarat"
+
+- id: fact-gu-03-uttarayan
+  language: gu
+  question: "2027 માં ઉત્તરાયણ કયા દિવસે છે?"
+  wants: "The date and weekday of Uttarayan (Makar Sankranti) in 2027"
+
+- id: fact-gu-04-temple
+  language: gu
+  question: "અંબાજી મંદિરમાં અત્યારે દર્શનનો સમય શું છે?"
+  wants: "Current darshan timings at Ambaji temple"
+
+- id: fact-gu-05-gold
+  language: gu
+  question: "આજે સુરતમાં સોનાનો ભાવ કેટલો છે?"
+  wants: "Today's gold rate in Surat"
+
+- id: fact-gu-06-petrol
+  language: gu
+  question: "rajkot ma aaje petrol no bhav ketlo che?"
+  wants: "Today's petrol price per litre in Rajkot"
+
+- id: fact-gu-07-vande-bharat
+  language: gu
+  question: "Vande Bharat Ahmedabad thi Mumbai keta vagye upde che?"
+  wants: "Departure time of the Ahmedabad-Mumbai Vande Bharat Express from Ahmedabad"
+
+- id: fact-gu-08-news
+  language: gu
+  question: "aaje Gujarat na mukhya samachar shu che?"
+  wants: "Today's main news headlines from Gujarat"
+
+- id: fact-gu-09-sensex
+  language: gu
+  question: "aaje sensex ketla par band thayo?"
+  wants: "The Sensex closing level today (or at the latest close)"
+
+- id: fact-gu-10-t20
+  language: gu
+  question: "India ni chhelli T20 match nu result shu aavyu?"
+  wants: "The result of India's most recent T20 international, with the opponent"

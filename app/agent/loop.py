@@ -24,12 +24,13 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.agent import claims, number_check, policy
+from app.agent import claims, number_check, policy, sources
 from app.agent.digest import build_digest, with_report
 from app.agent.journal import Journal, JournalCall, NewCall, Outcome, Step
 from app.agent.registry import (
     Registry,
     Report,
+    RunView,
     Tool,
     ToolOutput,
     ToolRefused,
@@ -45,6 +46,7 @@ from app.db.repos.conversations import LockLost
 from app.db.repos.users import Language
 from app.integrations.base import ToolCall, ToolResults, Turn
 from app.messaging.fallbacks import fallback_text
+from app.web.addresses import find_urls
 
 logger = get_logger("agent.loop")
 
@@ -70,6 +72,7 @@ CLAIM_WORDS = {
     "forgot": "removed or forgot something",
     "reminder": "set a reminder or will remind them",
     "cancelled": "cancelled a reminder",
+    "searched": "searched the web",
 }
 # What the model is told when its reply had times, amounts or IDs from nowhere.
 NUMBERS_NOTE = (
@@ -108,6 +111,7 @@ class RunResult:
     checkable: tuple[str, ...]  # values the reply may quote (the number check)
     tool_calls: int  # calls the model asked for, refused ones included
     done_tools: tuple[str, ...] = ()  # the names of the calls that were done, in order
+    read_outside: bool = False  # a web tool gave this run outside content (Phase 5)
 
 
 class AgentLoop:
@@ -193,7 +197,12 @@ class AgentLoop:
 
             assert result.model_turn is not None, "an answer with tool calls keeps its turn"
             crash_points.reached("after_tool_request")
-            calls = [self._check(call) for call in result.tool_calls]
+            calls: list[NewCall] = []
+            tainted = self._tainted_before(None)
+            for call in result.tool_calls:  # in the order asked: a WRITE after a search is refused
+                checked = self._check(call, tainted=tainted)
+                calls.append(checked)
+                tainted = tainted or (checked.refused is None and self._untrusted(call.name))
             step = await self._journal.add_step(result.model_turn, calls, work_ms=spent)
             crash_points.reached("after_journal")
             self._steps.append(step)
@@ -201,9 +210,10 @@ class AgentLoop:
 
     # -- one model turn's calls ------------------------------------------------------
 
-    def _check(self, call: ToolCall) -> NewCall:
+    def _check(self, call: ToolCall, *, tainted: bool = False) -> NewCall:
         """Code's checks before a call is written down: it exists, its arguments fit,
-        and the policy allows it. A refused call is written down as rejected."""
+        and the policy allows it (``tainted``: outside content was read before it). A
+        refused call is written down as rejected."""
         key = uuid4()
         tool = self._registry.get(call.name)
         if tool is None:
@@ -217,7 +227,7 @@ class AgentLoop:
         except ValidationError as exc:
             refused = Outcome.error("rejected", "invalid_arguments", invalid_arguments(exc))
             return NewCall(call, tool.risk, key, {}, refused)
-        verdict = policy.check(tool)
+        verdict = policy.check(tool, tainted=tainted)
         if not verdict.allowed:
             assert verdict.code is not None and verdict.detail is not None
             refused = Outcome.error("rejected", verdict.code, verdict.detail)
@@ -239,7 +249,7 @@ class AgentLoop:
             await self._settle(call, _not_run_for_time(), spent=0)
             return
         timeout = min(tool.timeout_s, left)
-        ctx = self._scope.for_call(call.key)
+        ctx = self._scope.for_call(call.key, self._run_view(call))
         started = self._clock()
 
         if tool.transactional:
@@ -311,6 +321,7 @@ class AgentLoop:
             checkable=tuple(value for o in done for value in o.checkable),
             tool_calls=len(calls),
             done_tools=tuple(c.call.name for c in done_calls),
+            read_outside=self._read_outside(),
         )
         logger.info(
             "Agent run %s: %s model call(s), %s tool call(s), %.1f s of work",
@@ -361,6 +372,13 @@ class AgentLoop:
             logger.warning("A reply claimed %s without the tool", ", ".join(kinds))
             claimed = "; ".join(CLAIM_WORDS[kind] for kind in kinds)
             notes.append(CLAIMS_NOTE.format(claimed=claimed))
+        if self._read_outside():
+            unknown = sources.unknown_links(text, self._allowed_urls())
+            if unknown:
+                logger.warning("A reply had %s link(s) from nowhere", len(unknown))
+                notes.append(sources.LINKS_NOTE.format(links=", ".join(unknown)))
+            elif self._web_urls() and not sources.has_link(text):
+                notes.append(sources.SOURCE_NOTE)
         return "\n\n".join(notes) or None
 
     def _final(self, status: RunEnd, text: str) -> RunResult:
@@ -373,7 +391,7 @@ class AgentLoop:
         """
         done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
         if not claims.false_claims(text, done):
-            return self._finished(status, self._corrected(text), from_model=True)
+            return self._finished(status, self._sourced(self._corrected(text)), from_model=True)
         logger.warning("The reply still claimed an action no tool did; a fixed text instead")
         unfinished = self._finished(status, "", from_model=False)
         text = with_report(
@@ -390,6 +408,69 @@ class AgentLoop:
         if not values:
             return text
         return f"{text}\n\n({', '.join(values)})"
+
+    # -- outside content (Phase 5) -------------------------------------------------------
+
+    def _untrusted(self, name: str) -> bool:
+        tool = self._registry.get(name)
+        return tool is not None and tool.untrusted_output
+
+    def _tainted_before(self, call: JournalCall | None) -> bool:
+        """Whether a web call (not refused) came before ``call``, or anywhere in the run
+        when ``call`` is None. Worked out from the journal, so the same after a restart."""
+        for step in self._steps:
+            for c in step.calls:
+                if call is not None and (c.step, c.position) >= (call.step, call.position):
+                    return False
+                if c.status != "rejected" and self._untrusted(c.call.name):
+                    return True
+        return False
+
+    def _web_outcomes(self) -> list[Outcome]:
+        return [
+            c.outcome
+            for s in self._steps
+            for c in s.calls
+            if c.outcome is not None and c.outcome.status == "done" and self._untrusted(c.call.name)
+        ]
+
+    def _read_outside(self) -> bool:
+        return bool(self._web_outcomes())
+
+    def _web_urls(self) -> list[str]:
+        """The addresses the run's web results gave, in order."""
+        found: list[str] = []
+        for outcome in self._web_outcomes():
+            output = outcome.for_model.get("output", {})
+            for source in output.get("sources", []) if isinstance(output, dict) else []:
+                if isinstance(source, dict) and isinstance(source.get("url"), str):
+                    found.append(source["url"])
+        return found
+
+    def _allowed_urls(self) -> frozenset[str]:
+        user = find_urls(f"{self._scope.user_text}\n{self._known_text}")
+        return sources.normalized_set([*self._web_urls(), *user])
+
+    def _run_view(self, call: JournalCall) -> RunView:
+        return RunView(
+            tainted=self._tainted_before(call),
+            seen_urls=sources.normalized_set(self._web_urls()),
+            user_urls=sources.normalized_set(find_urls(self._scope.user_text)),
+        )
+
+    def _sourced(self, text: str) -> str:
+        """A reply after its one rewrite: links from nowhere taken out, and a source
+        added if it used web results and names none."""
+        if not self._read_outside():
+            return text
+        unknown = sources.unknown_links(text, self._allowed_urls())
+        if unknown:
+            logger.warning("Removed %s link(s) from nowhere from a reply", len(unknown))
+            text = sources.without_links(text, unknown)
+        urls = self._web_urls()
+        if urls and not sources.has_link(text):
+            text = sources.with_source(text, urls[0])
+        return text
 
     # -- helpers -------------------------------------------------------------------------
 

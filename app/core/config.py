@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_TOKEN_BUDGET: int = Field(
-        default=9500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+        default=10500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
     )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
@@ -142,6 +142,21 @@ class Settings(BaseSettings):
     )
     AGENT_DAILY_CALLS_PER_USER: int | None = Field(
         default=None, gt=0, description="Model calls a user may cause a day; unset = no cap"
+    )
+
+    # Web search and pages (Phase 5)
+    TAVILY_API_KEY: str = Field(default="", description="Empty: the web tools are not offered")
+    TAVILY_BASE_URL: str = Field(default="https://api.tavily.com", description="Tavily API")
+    SEARCH_MONTHLY_LIMIT: int = Field(
+        default=900, ge=0, description="Searches a month; Tavily's free plan has about 1,000"
+    )
+    WEB_USER_DAILY_LIMIT: int = Field(
+        default=20, ge=0, description="Web calls (searches and pages) a user may cause a day"
+    )
+    WEB_PAGE_MAX_BYTES: int = Field(default=2_000_000, gt=0, description="Largest page body")
+    WEB_FETCH_TIMEOUT_S: float = Field(default=10.0, gt=0, le=20, description="Whole fetch")
+    WEB_TEXT_MAX_CHARS: int = Field(
+        default=12_000, gt=0, description="Page text the firewall reads, at most"
     )
 
     # Access control and operations

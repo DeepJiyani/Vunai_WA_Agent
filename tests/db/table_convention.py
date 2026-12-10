@@ -17,6 +17,9 @@ ALLOWED_WITHOUT_USER: dict[str, str] = {
     "service_heartbeats": "when each service process started and was last seen; no user data",
     "deleted_contacts": "keyed hashes of numbers whose owner asked for deletion; it must "
     "outlive the user so the number is not invited again by mistake, and holds no user data",
+    "web_cache": "public web content keyed by an HMAC of the query or address; no query "
+    "text and no user id, and rows expire within 24 hours",
+    "search_usage": "searches sent to the provider per month; a counter, no user data",
 }
 
 _TABLES = """

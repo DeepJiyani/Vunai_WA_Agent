@@ -11,8 +11,8 @@ from typing import Literal, cast
 from app.db.pool import Connection
 
 # "memory" is summaries and fact extraction; "embed" is embeddings, which have their
-# own model and so their own counters.
-Purpose = Literal["chat", "task", "browser", "eval", "smoke", "memory", "embed"]
+# own model and so their own counters. "firewall" reads outside content (Phase 5).
+Purpose = Literal["chat", "task", "browser", "eval", "smoke", "memory", "embed", "firewall"]
 CallStatus = Literal["ok", "failed", "abandoned"]
 
 # First key of the per-model advisory locks; the second is hashtext(model).

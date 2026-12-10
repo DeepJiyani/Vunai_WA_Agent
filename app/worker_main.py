@@ -18,9 +18,12 @@ from collections.abc import Sequence
 from datetime import timedelta
 
 import asyncpg
+import httpx
 
+from app.agent.firewall import Firewall
 from app.agent.loop import Limits
 from app.agent.tools import default_registry
+from app.agent.tools.web import WebAccess
 from app.bot.prompt_loader import load_prompt
 from app.core import crash_points
 from app.core.config import Settings, get_settings
@@ -38,6 +41,8 @@ from app.memory.embedder import Embedder
 from app.reminders.firing import FiringRules
 from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
+from app.web.fetch import PageFetcher
+from app.web.search import TavilySearch
 from app.worker.chat_worker import ChatWorker, WorkerConfig
 from app.worker.supervisor import supervise
 from app.worker.turn import TurnDeps, WhatsApp, run_turn
@@ -59,7 +64,12 @@ def model_client(settings: Settings) -> BaseAIClient:
     return GeminiClient(settings)
 
 
-def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> TurnDeps:
+def turn_deps(
+    settings: Settings,
+    pool: asyncpg.Pool,
+    whatsapp: WhatsApp,
+    http: httpx.AsyncClient | None = None,
+) -> TurnDeps:
     """What every turn uses. The fake model is counted under its own name, never the real one's."""
     fake = settings.LLM_PROVIDER == "fake"
     model = FAKE_MODEL if fake else settings.AGENT_MODEL
@@ -84,11 +94,38 @@ def turn_deps(settings: Settings, pool: asyncpg.Pool, whatsapp: WhatsApp) -> Tur
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
-        registry=default_registry(embedder),
+        registry=default_registry(embedder, web_access(settings, http, client, limiter, fake)),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,
         ),
+    )
+
+
+def web_access(
+    settings: Settings,
+    http: httpx.AsyncClient | None,
+    client: BaseAIClient,
+    limiter: LlmLimiter,
+    fake: bool,
+) -> WebAccess | None:
+    """The web tools' shared parts; None (no web tools) without a search key."""
+    if not settings.TAVILY_API_KEY or http is None:
+        return None
+    return WebAccess(
+        search=TavilySearch(
+            http, api_key=settings.TAVILY_API_KEY, base_url=settings.TAVILY_BASE_URL
+        ),
+        fetcher=PageFetcher(
+            http,
+            timeout_s=settings.WEB_FETCH_TIMEOUT_S,
+            max_bytes=settings.WEB_PAGE_MAX_BYTES,
+            max_chars=settings.WEB_TEXT_MAX_CHARS,
+        ),
+        firewall=Firewall(client, limiter, model=FAKE_MODEL if fake else settings.FIREWALL_MODEL),
+        hash_key=settings.DATA_HASH_KEY,
+        monthly_limit=settings.SEARCH_MONTHLY_LIMIT,
+        user_daily_limit=settings.WEB_USER_DAILY_LIMIT,
     )
 
 
@@ -109,7 +146,7 @@ async def run(stop: asyncio.Event, *, host: str | None = None) -> None:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
         whatsapp = WhatsAppClient(settings, http)
-        await _serve(settings, pool, whatsapp, stop, host or socket.gethostname())
+        await _serve(settings, pool, whatsapp, http, stop, host or socket.gethostname())
     finally:
         await http.aclose()
         await pool.close()
@@ -120,6 +157,7 @@ async def _serve(
     settings: Settings,
     pool: asyncpg.Pool,
     whatsapp: WhatsAppClient,
+    http: httpx.AsyncClient,
     stop: asyncio.Event,
     host: str,
 ) -> None:
@@ -134,7 +172,7 @@ async def _serve(
         if tasks[0].done():
             tasks[0].result()  # raises AnotherWorkerRunning
 
-        deps = turn_deps(settings, pool, whatsapp)
+        deps = turn_deps(settings, pool, whatsapp, http)
         worker = ChatWorker(
             pool,
             WorkerConfig(

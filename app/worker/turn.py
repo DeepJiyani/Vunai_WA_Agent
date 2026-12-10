@@ -242,7 +242,11 @@ async def _commit(
             message_id = None
             if kind == "reply":
                 message_id = await messages.insert_reply(
-                    conn, user_id=claim.user_id, text=body, session_id=session_id
+                    conn,
+                    user_id=claim.user_id,
+                    text=body,
+                    session_id=session_id,
+                    from_outside=run_end is not None and run_end.read_outside,
                 )
             draft_id = await outbound.create_draft(
                 conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id

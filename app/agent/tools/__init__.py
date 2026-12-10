@@ -11,6 +11,7 @@ from app.agent.tools.reminders import (
     SnoozeReminder,
     UpdateReminder,
 )
+from app.agent.tools.web import WebAccess, web_tools
 from app.memory.embedder import Embedder
 
 # Tools whose finished calls change the user's facts: their embeddings are made after
@@ -18,8 +19,8 @@ from app.memory.embedder import Embedder
 CHANGE_FACTS = frozenset({"remember", "set_language"})
 
 
-def default_registry(embedder: Embedder) -> Registry:
-    """The tools users get."""
+def default_registry(embedder: Embedder, web: WebAccess | None = None) -> Registry:
+    """The tools users get; the web tools only with `web` (a search key is set)."""
     return Registry(
         [
             Remember(),
@@ -33,5 +34,6 @@ def default_registry(embedder: Embedder) -> Registry:
             UpdateReminder(),
             CancelReminder(),
             SnoozeReminder(),
+            *(web_tools(web) if web is not None else []),
         ]
     )

@@ -60,7 +60,7 @@ async def apply(
 async def set_one(
     db: asyncpg.Connection, pool: asyncpg.Pool, user_id: int, **fields: Any
 ) -> ToolOutput:
-    values = {"text": "Call the doctor", "at": at(timedelta(days=1)), **fields}
+    values = {"text": "Call the doctor", "at": at(timedelta(days=1)), "heard": "at 9 am", **fields}
     return (await apply(db, pool, user_id, SetReminder(), SetArgs(**values)))[1]
 
 
@@ -78,7 +78,7 @@ async def test_set_stores_the_reminder_and_its_first_job_together(
         worker_pool,
         user.id,
         SetReminder(),
-        SetArgs(text=" Call   the doctor ", at=at(timedelta(days=1)), repeat="daily"),
+        SetArgs(text=" Call   the doctor ", at=at(timedelta(days=1)), heard="9 am", repeat="daily"),
     )
     reminder = await reminders.get(db, out.payload["id"])
     assert reminder is not None and reminder.text == "Call the doctor"
@@ -89,7 +89,10 @@ async def test_set_stores_the_reminder_and_its_first_job_together(
     assert out.report is not None and out.report.action == "reminder_set"
     assert out.checkable[1] == out.payload["next"]  # the reply may quote the day and time
     assert (
-        SetReminder().redact(SetArgs(text="Call the doctor", at="2026-12-11 08:00"))["chars"] == 15
+        SetReminder().redact(SetArgs(text="Call the doctor", at="2026-12-11 08:00", heard="8 am"))[
+            "chars"
+        ]
+        == 15
     )
 
 
@@ -129,7 +132,9 @@ async def test_set_refuses_more_than_the_limit(
 
 def test_a_text_that_is_too_long_is_refused_by_its_arguments() -> None:
     with pytest.raises(ValidationError):
-        Registry.parse(SetReminder(), {"text": "x" * 201, "at": "2026-12-11 08:00"})
+        Registry.parse(
+            SetReminder(), {"text": "x" * 201, "at": "2026-12-11 08:00", "heard": "8 am"}
+        )
 
 
 async def test_list_shows_this_users_reminders_with_stopped_ones(
@@ -216,7 +221,12 @@ async def test_a_turn_where_the_model_sets_a_reminder(
     tomorrow = f"{now() + timedelta(days=1):%Y-%m-%d} 08:00"
     model = FakeClient(
         [
-            fake_tool_turn(("set_reminder", {"text": "Dawai levani", "at": tomorrow})),
+            fake_tool_turn(
+                (
+                    "set_reminder",
+                    {"text": "Dawai levani", "at": tomorrow, "heard": "kal savare 8 vage"},
+                )
+            ),
             "Reminder set!",
         ]
     )

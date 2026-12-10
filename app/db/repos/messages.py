@@ -63,15 +63,22 @@ async def insert_inbound(
 
 
 async def insert_reply(
-    conn: Connection, *, user_id: int, text: str, session_id: int | None = None
+    conn: Connection,
+    *,
+    user_id: int,
+    text: str,
+    session_id: int | None = None,
+    from_outside: bool = False,
 ) -> int:
-    """Save one of our replies in the history, in the session of what it answers."""
+    """Save one of our replies in the history, in the session of what it answers;
+    ``from_outside``: the run that wrote it read outside content (Phase 5)."""
     message_id = await conn.fetchval(
-        "INSERT INTO messages (user_id, role, type, text, session_id) "
-        "VALUES ($1, 'assistant', 'text', $2, $3) RETURNING id",
+        "INSERT INTO messages (user_id, role, type, text, session_id, from_outside) "
+        "VALUES ($1, 'assistant', 'text', $2, $3, $4) RETURNING id",
         user_id,
         text,
         session_id,
+        from_outside,
     )
     return cast(int, message_id)
 

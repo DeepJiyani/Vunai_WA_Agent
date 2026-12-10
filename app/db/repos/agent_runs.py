@@ -121,9 +121,16 @@ async def add_work(conn: Connection, run_id: int, *, work_ms: int) -> None:
     )
 
 
-async def finish(conn: Connection, run_id: int, *, status: RunStatus, digest: str | None) -> bool:
-    """Close the run: keep its digest, drop the prompt, the turns and what the tools
-    returned. False if it was not open."""
+async def finish(
+    conn: Connection,
+    run_id: int,
+    *,
+    status: RunStatus,
+    digest: str | None,
+    read_outside: bool = False,
+) -> bool:
+    """Close the run: keep its digest and whether it read outside content, drop the
+    prompt, the turns and what the tools returned. False if it was not open."""
     if status == "running":
         raise ValueError("a run finishes with a final status")
     if digest is not None:
@@ -132,7 +139,8 @@ async def finish(conn: Connection, run_id: int, *, status: RunStatus, digest: st
         """
         WITH closed AS (
             UPDATE agent_runs
-            SET status = $2, digest = $3, finished_at = now(), prompt = NULL, turns = '[]'
+            SET status = $2, digest = $3, read_outside = $4, finished_at = now(),
+                prompt = NULL, turns = '[]'
             WHERE id = $1 AND status = 'running'
             RETURNING id
         ), cleared AS (
@@ -143,6 +151,7 @@ async def finish(conn: Connection, run_id: int, *, status: RunStatus, digest: st
         run_id,
         status,
         digest,
+        read_outside,
     )
     return closed == 1
 

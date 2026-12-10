@@ -48,6 +48,7 @@ MIN_WAIT_S = 0.05
 # Calls a minute each purpose must leave free for chat.
 MINUTE_RESERVE: dict[Purpose, int] = {
     "chat": 0,
+    "firewall": 0,  # part of a chat turn
     "memory": 2,
     "embed": 0,
     "task": 2,

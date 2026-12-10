@@ -63,6 +63,7 @@ class RunEnd:
 
     status: RunStatus
     digest: str | None
+    read_outside: bool = False  # the run read web content: its reply is marked
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,8 @@ async def model_reply(
             session_id=run.session_id,
             now=deps.now().astimezone(ZoneInfo(user.timezone)),
             timezone=user.timezone,
+            user_text=typed,
+            private_text="\n".join(filter(None, [prompt.memory, user.phone])),
         ),
         language=language,
         limits=deps.agent_limits,
@@ -207,7 +210,7 @@ async def model_reply(
         result.text,
         "reply" if result.from_model else "fallback",
         history_overflowed=prompt.history_overflowed,
-        run_end=RunEnd(result.status, result.digest),
+        run_end=RunEnd(result.status, result.digest, result.read_outside),
         facts_changed=bool(CHANGE_FACTS.intersection(result.done_tools)),
     )
 
@@ -289,4 +292,6 @@ async def close_open_run(conn: Connection, user_id: int, end: RunEnd | None) -> 
     if end is None:
         outcomes = await done_outcomes(conn, run.id)
         end = RunEnd("failed", build_digest(o.digest_line for o in outcomes if o.digest_line))
-    await agent_runs.finish(conn, run.id, status=end.status, digest=end.digest)
+    await agent_runs.finish(
+        conn, run.id, status=end.status, digest=end.digest, read_outside=end.read_outside
+    )

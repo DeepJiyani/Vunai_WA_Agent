@@ -38,6 +38,20 @@ class NoArgs(BaseModel):
 
 
 @dataclass(frozen=True)
+class RunView:
+    """What a tool may know of the run it is called in (Phase 5).
+
+    ``tainted``: the run has read outside content before this call. ``seen_urls``: the
+    addresses its web results gave; ``user_urls``: those in the user's own messages.
+    Both are normalised (``app/web/addresses.normalize_url``).
+    """
+
+    tainted: bool = False
+    seen_urls: frozenset[str] = frozenset()
+    user_urls: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class ToolContext:
     """What a tool may use. ``key`` is unique to the call and the same after a restart."""
 
@@ -47,6 +61,9 @@ class ToolContext:
     key: UUID
     now: datetime  # in the user's time zone
     timezone: str
+    run: RunView = RunView()
+    user_text: str = ""  # the user's messages of this turn
+    private_text: str = ""  # what the bot knows of the user: must not leave in a query
 
 
 @dataclass(frozen=True)
@@ -58,8 +75,10 @@ class ToolScope:
     session_id: int | None
     now: datetime  # in the user's time zone
     timezone: str
+    user_text: str = ""  # the user's messages of this turn
+    private_text: str = ""  # what the bot knows of the user (facts, phone)
 
-    def for_call(self, key: UUID) -> "ToolContext":
+    def for_call(self, key: UUID, run: RunView | None = None) -> "ToolContext":
         return ToolContext(
             pool=self.pool,
             user_id=self.user_id,
@@ -67,6 +86,9 @@ class ToolScope:
             key=key,
             now=self.now,
             timezone=self.timezone,
+            run=run or RunView(),
+            user_text=self.user_text,
+            private_text=self.private_text,
         )
 
 

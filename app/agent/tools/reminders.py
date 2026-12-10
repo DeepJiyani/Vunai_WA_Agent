@@ -17,6 +17,7 @@ from app.db.pool import Connection
 from app.db.repos import reminders
 from app.db.repos.reminders import Reminder
 from app.reminders.firing import cancel_occurrence, schedule_occurrence
+from app.reminders.heard import unclear
 from app.reminders.schedule import (
     Repeat,
     RepeatKind,
@@ -66,6 +67,12 @@ class SetArgs(BaseModel):
         max_length=200,
     )
     at: str = Field(description=AT)
+    heard: str = Field(
+        description="The words of the user's message that give the time, copied exactly "
+        "('kal savare 8 vage', 'in 2 hours', 'every Sunday at 6 pm').",
+        min_length=1,
+        max_length=120,
+    )
     repeat: Literal[
         "none", "daily", "weekdays", "weekly", "monthly", "every_n_days", "every_n_minutes"
     ] = Field(default="none", description=REPEAT)
@@ -79,6 +86,8 @@ def _rule(
     kind: RepeatKind, every: int | None, days: list[int] | None, first_local: datetime
 ) -> Repeat:
     """A repeat rule from the arguments, checked."""
+    if kind == "every_n_days" and every == 7:  # the same as weekly, said the usual way
+        kind, every, days = "weekly", None, [first_local.isoweekday()]
     try:
         return check_repeat(Repeat(kind, every, tuple(days or ())), first_local)
     except ScheduleError as error:
@@ -109,6 +118,11 @@ class SetReminder(Tool[SetArgs]):
     async def apply(self, conn: Connection, ctx: ToolContext, args: SetArgs) -> ToolOutput:
         try:
             first_local = parse_local(args.at)
+            problem = unclear(
+                args.heard, ctx.user_text, local_date=first_local.date(), today=ctx.now.date()
+            )
+            if problem is not None:
+                raise ToolRefused(problem.code, problem.detail)
             first = check_first(first_local, ctx.timezone, ctx.now)
         except ScheduleError as error:
             raise _refused(error) from error
