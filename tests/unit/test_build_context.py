@@ -201,7 +201,7 @@ def test_a_fact_that_no_longer_fits_is_skipped_and_a_shorter_one_is_kept() -> No
 
 
 def test_the_fixed_prompt_is_still_the_size_that_was_measured() -> None:
-    """Gemini counted 3,036 tokens (estimate 4,543). If the prompt grows, measure again
+    """Gemini counted 3,076 tokens (estimate 4,603). If the prompt grows, measure again
     (scripts/calibrate_tokens.py explains how) and raise FIXED_PROMPT_TOKENS."""
     fixed = BUNDLE.render(NOW, "").fixed
     assert estimate_tokens(fixed) <= FIXED_PROMPT_TOKENS * 1.5

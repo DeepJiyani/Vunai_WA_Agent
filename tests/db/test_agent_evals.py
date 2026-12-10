@@ -113,6 +113,11 @@ def test_claims_are_found_in_every_language() -> None:
     assert claimed("ઠીક છે, યાદ રાખીશ") == ["saved"]
     assert claimed("ठीक है, हटा दिया") == ["forgot"]
     assert claimed("Sure, I'll remind you at 6") == ["reminder"]
+    # Seen in the time-phrase evals on 10 December: the plural, with no tool called.
+    assert claimed("Theek hai, 8 baje yaad dila denge.") == ["reminder"]
+    assert claimed("ठीक है, 8 बजे याद दिला देंगे") == ["reminder"]
+    assert claimed("સારું, 8 વાગ્યે યાદ અપાવીશું") == ["reminder"]
+    assert claimed("Kitne baje yaad dilaoon?") == []
     assert claimed("Sorry, I can't save card numbers") == []
     assert claimed("card number save kari shakay nahi") == []
 

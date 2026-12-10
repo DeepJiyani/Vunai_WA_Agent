@@ -75,6 +75,8 @@ def test_the_repeat_must_match_and_weekly_defaults_to_its_first_day() -> None:
 def test_an_ambiguous_phrase_is_right_only_as_a_question() -> None:
     phrase = Phrase("a", "en", "x", ask=True)
     assert judge(phrase, "What time in the evening?", [])
+    assert judge(phrase, "Kab yaad dilaun, time bata do.", [])
+    assert judge(phrase, "કેટલા વાગ્યે યાદ અપાવવું", [])
     assert not judge(phrase, "Okay.", [])
     assert not judge(phrase, "Set for 6 PM. Anything else?", [reminder("2026-12-10 18:00")])
 

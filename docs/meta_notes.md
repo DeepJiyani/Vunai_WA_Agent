@@ -39,7 +39,7 @@ Sources:
 | Token in `.env` | System-user token, never expires, app `WA_AGENT`, scopes `whatsapp_business_messaging`, `whatsapp_business_management`, `business_management` |
 | App webhook | `https://chat.vunarc.com/api/v1/whatsapp/webhook`, `messages` field subscribed |
 | WhatsApp Business Account → app subscription | Added on 8 December 2026 with `POST /<WABA_ID>/subscribed_apps` (it was empty before, so Meta sent no message events). Undo: `DELETE` on the same address |
-| Payment method | Not checked yet (needed for templates outside the 24-hour window) |
+| Payment method | The owner added ₹40 of prepaid credit on 10 December 2026 (no card). The Graph API does not show the funding source; the first template sent outside the window (Phase 4 gate G3) shows whether it is enough |
 
 ### Read marks and the typing indicator
 
@@ -71,4 +71,18 @@ Rules that matter when sending them (Phase 4):
 - `{{1}}` in `reminder_v1` is the reminder text. A template variable may not contain new lines, tabs or more than four spaces in a row, so code must flatten the text before sending, and keep it short.
 - The quick-reply button's payload is set at send time; Phase 4 puts the held message's ID in it so the tap can be routed by code.
 - Approval status, checked 8 December 2026: all six versions **APPROVED**. `reminder_v1` stayed Utility; **Meta re-classed `update_v1` (all three languages) as Marketing**. Marketing messages cost more and Meta may limit how many reach one person; Phase 4 decides whether to keep it or submit a new utility wording.
-- Sending a template outside the 24-hour window needs a payment method on the account (not added yet; needed from Phase 4).
+- Sending a template outside the 24-hour window needs a payment method on the account (prepaid credit added on 10 December 2026).
+
+### `reminder_check_v1` (Phase 4)
+
+Submitted on 10 December 2026 with `python -m scripts.templates --submit reminder_check_v1` (category Utility), wording approved by the owner. Its text comes from `app/reminders/texts.py`, so the template and the message sent inside the window say the same.
+
+| Language | Body | Quick replies |
+|---|---|---|
+| `en` | Reminder: {{1}}<br><br>There has been no message from you for a few days. Do you want to keep getting this reminder? | "Yes, keep it", "No, stop it" |
+| `gu` | રિમાઇન્ડર: {{1}}<br><br>થોડા દિવસથી તમારો કોઈ મેસેજ આવ્યો નથી. શું આ રિમાઇન્ડર ચાલુ રાખવું છે? | "હા, ચાલુ રાખો", "ના, બંધ કરો" |
+| `hi` | रिमाइंडर: {{1}}<br><br>कुछ दिनों से आपका कोई मैसेज नहीं आया। क्या यह रिमाइंडर जारी रखना है? | "हाँ, जारी रखें", "नहीं, बंद करें" |
+
+- The quick replies carry `chk:<occurrence>:yes` and `chk:<occurrence>:no`, set at send time.
+- **Status, checked 10 December 2026: APPROVED, but Meta re-classed all three languages as Marketing**, as it did `update_v1`. It is not used until the owner decides (Phase 4 plan, risk table): `REMINDER_CHECK_TEMPLATE` stays empty, so a repeat whose user has been silent for 3 days stops without asking and the user is told on their next message.
+- `python -m scripts.templates --status` lists every template with its status and category.

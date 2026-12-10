@@ -51,6 +51,8 @@ A normal session costs its replies plus 2 utility calls and 1 embedding when it 
 
 **Calls of a reply (Phase 3).** Plain chat is still one call. A reply that uses a tool takes one more call per round of tools: "remember this" or "what time is it" is 2 calls, "forget that" usually 3 (find the fact, delete it, reply). A run never takes more than 8 calls (the eighth without tools); a reply whose numbers came from nowhere is written again once, which counts among the 8. Every call declares the six tools: 718 input tokens as Gemini counts them (9 December 2026), so the chat budget went from 6,000 to 8,000 input tokens.
 
+**Phase 4.** Eleven tools are declared on every call (the five reminder tools added): 1,777 input tokens, and the fixed prompt is 3,076 (measured with Gemini's counter on 10 December 2026, after the last change to tools.md). To keep about the same room for recent messages, the chat budget went from 8,000 to 9,500 input tokens (decision D16 in the Phase 4 plan). "Remind me tomorrow at 8" is 2 calls. A reminder firing, a button press and the missed or stopped notices are code: no model call.
+
 ## 3. Smoke test results
 
 `python -m scripts.llm_smoke --model <id>` runs 8 calls.
@@ -84,7 +86,7 @@ Estimates, against the agent model's 500 calls a day (less whatever development 
 | Phase 1 | Language evals without judge: 44 scenarios, 129 turns. With the LLM judge on the judge model: 44 more. Manual chat on the phone: about 30 | 130 + 44 + 30 |
 | Phase 2 | Language evals again (130), memory evals (10 scenarios: 35 replies and 12 session closes of 2 calls, about 60; 12 embeddings on their own limit), live checks on the phone (about 40) | about 230 |
 | Phase 3 | 30 tool scenarios with up to 3 calls each (90), language evals (130) | about 220 |
-| Phase 4 | 60 time phrases (60), soak with 50 reminders (no model calls when firing) | about 60 |
+| Phase 4 | 60 time phrases (about 2 calls each, 120), agent evals (90), language evals (130), phone (about 20); the soak uses the fake model | about 360, 1 or 2 days |
 | Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120) | about 200 |
 | Phase 6 | 20 multi-step goals (up to 40 calls each; plan on 15, 300) | about 300 |
 | Phase 7 | 15 poisoned emails (about 45), live checks (about 20) | about 65 |

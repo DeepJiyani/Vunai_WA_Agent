@@ -30,6 +30,9 @@ How to set up, run, check and recover WA_Agent on the development PC. Commands r
 | Agent evals: which tools the model uses (real model) | `uv run python -m scripts.run_agent_evals` (30 scenarios, about 80 calls; `--scenario ID ...` for some, `--resume` to continue) |
 | Rerun evals without new calls for unchanged requests | add `--cache` to `run_evals` or `run_agent_evals` (answers kept in `evals/cache`) |
 | What the agent did for a user (tool calls) | `SELECT r.id, r.status, r.digest, c.name, c.status FROM agent_runs r LEFT JOIN tool_calls c ON c.run_id = r.id WHERE r.user_id = <id> ORDER BY r.id DESC, c.step, c.position LIMIT 20;` |
+| Time-phrase evals: does "kal savare 8" become the right reminder (real model) | `uv run python -m scripts.run_time_evals` (60 phrases, about 120 calls, clock fixed at Thursday 10 December 2026, 7:30 PM; `--phrase ID ...`, `--resume`) |
+| A user's reminders and what fired | Section 8 |
+| Templates: review status, wording, submit | `uv run python -m scripts.templates --status` / `--show NAME` / `--submit NAME` (submit only at the owner's word) |
 | Plan or report as PDF | `scripts\md_to_pdf.ps1 docs\phase_plans\phase_N.md` |
 
 Admin routes need the header `X-Admin-Key: <ADMIN_API_KEY from .env>`. Without it, `GET /api/v1/health` shows only status and version. `/docs` exists only when `DOCS_ENABLED=true` (keep it off while the tunnel runs).
@@ -135,6 +138,8 @@ Message text is never written to the logs; message IDs and the last four digits 
 | The bot says it saved or forgot something | Check the journal (section 2, "What the agent did"). Each tool call has one row: `done`, `failed` (nothing happened, `error_code` says why), or `rejected` (code refused it). The arguments are kept only redacted (for `remember`: kind and length, never the text) |
 | Users get "this needed too many steps" or "this took too long" | A run hit 8 model calls or 90 seconds of work (`AGENT_MAX_MODEL_CALLS`, `AGENT_MAX_WORK_SECONDS`). The text lists what was done before it stopped. `agent_runs.status` is `step_limit` or `time_limit` |
 | A worker stopped in the middle of a tool run | Nothing to do: the next turn carries the run on from the journal, runs no tool twice and sends one reply. An open run shows as `status = 'running'` in `agent_runs` |
+| A reminder did not arrive | Section 8. Is the worker running? `reminder_occurrences` has a row for each that fired; `missed` means the worker was down more than 6 hours past its time. A reminder outside the 24-hour window goes as the `reminder_v1` template: `failed` with Meta's code in `outbound_messages.error` points at the template or the payment method |
+| A repeating reminder stopped by itself | Its user sent nothing for 3 days (section 8). `reminders.stop_reason` is `no_answer` or `no`. The user can ask the bot to start it again |
 
 ## 7. Data and the Postgres container
 
@@ -143,3 +148,40 @@ Message text is never written to the logs; message IDs and the last four digits 
 - Backups and restore drills start in Phase 11.
 - **Retention.** Daily housekeeping deletes messages older than `MESSAGE_RETENTION_DAYS` (90) once their session is closed, with their inbox entries and send records, and old fixed texts, and finished agent runs with their tool calls after the same 90 days. Summaries and facts stay until the user deletes their data or asks the bot to forget one.
 - **`DATA_HASH_KEY`** makes the deletion markers. If it changes, old markers no longer match any number, so `add_user` would invite a deleted number without a warning. Keep it with the backups of `.env`, and never replace it.
+- **Reminders.** Housekeeping deletes a reminder 30 days after it was stopped (`REMINDER_STOPPED_KEEP_DAYS`), and finished or cancelled ones after the 90 days of message retention, each with its occurrences.
+
+## 8. Reminders (Phase 4)
+
+Users set, list, change, cancel and snooze reminders by asking the bot; the model uses the reminder tools, and code checks every time (in the future, at most a year ahead, repeats at least 15 minutes apart, at most 100 per user). The worker fires them: there is no separate process.
+
+| What happens | How |
+|---|---|
+| A reminder is due, the user wrote in the last 24 hours | A message with three buttons: Done, Snooze 10 min, Snooze 1 hour. Code handles a press; the model never sees it |
+| A reminder is due, the window is closed | The `reminder_v1` template (Utility). It has no buttons; the user can still answer "done" or "snooze 1 hour" in words |
+| The worker was down when it was due | Up to 6 hours late (`REMINDER_LATE_HOURS`): sent with a line saying when it was due. Later: stored as `missed`, and listed in one fixed text before the reply to the user's next message. A repeat goes on from its next time; the ones in between are not sent in a burst |
+| A repeating reminder, and the user has sent nothing for 3 days (`REMINDER_SILENCE_DAYS`) | With `REMINDER_CHECK_TEMPLATE` set: that occurrence asks "keep getting it?" with Yes and No; no answer in 12 hours (`REMINDER_ANSWER_HOURS`) or No stops it. **Empty (the default)**: it stops at once. Either way the user is told once, on their next message, and can ask for it back |
+
+Useful queries (`docker compose exec postgres psql -U wa_agent wa_agent`):
+
+```sql
+-- A user's reminders
+SELECT id, text, repeat, repeat_every, next_at, status, stop_reason FROM reminders WHERE user_id = <id> ORDER BY id;
+-- What fired, and whether it was pressed Done
+SELECT r.text, o.due_at, o.outcome, o.done_at FROM reminder_occurrences o JOIN reminders r ON r.id = o.reminder_id WHERE o.user_id = <id> ORDER BY o.id DESC LIMIT 20;
+-- Reminders waiting for their time
+SELECT id, kind, due_at, status FROM jobs WHERE kind IN ('reminder', 'reminder_answer') AND status = 'pending' ORDER BY due_at;
+```
+
+### The reminder soak
+
+`scripts/soak_reminders.py` runs the real worker for 72 hours (checks at 24 hours and at the end) against a stand-in Meta server and the fake model, in its own schema of the test database: 50 reminders, one forced kill, the silence rule for two users who wrote 25 hours before the start. No message reaches a phone and no model call is made. It runs from its own worktree, so work in the project folder does not change the code under test:
+
+```powershell
+git worktree add --detach ..\WA_Agent_soak HEAD
+cd ..\WA_Agent_soak; uv sync
+# TEST_DATABASE_URL comes from the project's .env; the worktree has no .env
+$env:TEST_DATABASE_URL = ((Get-Content ..\WA_Agent\.env | Where-Object { $_ -like 'TEST_DATABASE_URL=*' }) -replace '^TEST_DATABASE_URL=', '')
+uv run python -m scripts.soak_reminders --hours 72 --check-at 24
+```
+
+It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `meta.jsonl` in the worktree, and keeps the PC awake while it runs (for its own process only). A check that fails keeps the schema for a look; otherwise it is dropped. Remove the worktree afterwards with `git worktree remove ..\WA_Agent_soak`.

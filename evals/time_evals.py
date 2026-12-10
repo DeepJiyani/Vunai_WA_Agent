@@ -30,6 +30,12 @@ TIMEZONE = "Asia/Kolkata"
 CLOCK = datetime(2026, 12, 10, 19, 30, tzinfo=ZoneInfo(TIMEZONE))  # a Thursday evening
 MIN_RIGHT = 0.95
 QUESTION_MARKS = ("?", "？")
+# A question about the time is often written without a question mark ("Kab yaad
+# dilaun, time bata do."): these words make a reply a question too.
+TIME_QUESTION_WORDS = (
+    "what time", "which day", "when ", "kab ", "kitne baje", "kis din", "kyare", "ketla vage",
+    "kaya divse", "कब", "कितने बजे", "किस दिन", "ક્યારે", "કેટલા વાગ્યે", "કયા દિવસે",
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,7 @@ class PhraseResult:
     expected: str
     reply: str = ""
     got: list[str] = field(default_factory=list)  # the reminders that were set
+    tools: list[str] = field(default_factory=list)  # "name: status (error code)", in order
     right: bool = False
     error: str = ""
 
@@ -104,9 +111,14 @@ def got_text(reminder: reminders.Reminder) -> str:
     return _text(reminder.first_local, repeat.kind, repeat.every, repeat.days)
 
 
+def asks(reply: str) -> bool:
+    text = f"{reply.casefold()} "
+    return any(mark in text for mark in QUESTION_MARKS + TIME_QUESTION_WORDS)
+
+
 def judge(phrase: Phrase, reply: str, found: list[reminders.Reminder]) -> bool:
     if phrase.ask:
-        return not found and any(mark in reply for mark in QUESTION_MARKS)
+        return not found and asks(reply)
     return len(found) == 1 and got_text(found[0]) == expected_text(phrase)
 
 
@@ -126,7 +138,17 @@ class TimePlay(SchemaPlay):
                 result.error = str(exc)
             async with self.pool.acquire() as conn:
                 found = await reminders.list_for_user(conn, self.user_ids[phrase.id])
+                calls = await conn.fetch(
+                    "SELECT c.name, c.status, c.error_code FROM tool_calls c "
+                    "JOIN agent_runs r ON r.id = c.run_id WHERE r.user_id = $1 "
+                    "ORDER BY c.id",
+                    self.user_ids[phrase.id],
+                )
             result.got = [got_text(r) for r in found]
+            result.tools = [
+                f"{c['name']}: {c['status']}" + (f" ({c['error_code']})" if c["error_code"] else "")
+                for c in calls
+            ]
             result.right = not result.error and judge(phrase, result.reply, found)
             results.append(result)
             mark = "right" if result.right else "WRONG"
@@ -189,7 +211,11 @@ def write_results(results: list[PhraseResult], out_dir: Path) -> Path:
             f"| {r.phrase} | {r.said} | {r.expected} | {got} | {'yes' if r.right else 'NO'} |"
         )
     lines += ["", "## Replies", ""]
-    lines += [f"- **{r.phrase}** {r.said} → {r.reply or r.error}" for r in results]
+    lines += [
+        f"- **{r.phrase}** {r.said} → {r.reply or r.error}"
+        + (f" (tools: {'; '.join(r.tools)})" if r.tools else " (no tool)")
+        for r in results
+    ]
     report = out_dir / "report.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report

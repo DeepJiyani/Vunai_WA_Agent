@@ -20,9 +20,9 @@ from app.db.repos.messages import COMMAND_TYPE, HistoryMessage
 from app.integrations.base import ChatMessage
 
 # The parts of the budget, in tokens. Gemini counts the fixed prompt (system.md with
-# the persona and the examples, then tools.md) as 3,036 (measured on 10 December 2026;
-# system.md alone was 2,210, tools.md is 826).
-FIXED_PROMPT_TOKENS = 3_050
+# the persona and the examples, then tools.md) as 3,076 (measured on 10 December 2026;
+# system.md alone was 2,210, tools.md is 866).
+FIXED_PROMPT_TOKENS = 3_100
 # The eleven tool declarations: 1,777 tokens as Gemini counts them (10 December 2026;
 # the six of Phase 3 were 718), on every call that declares them. Their results during
 # a run get a share of their own; one result may use at most ``MAX_TOOL_RESULT_TOKENS``

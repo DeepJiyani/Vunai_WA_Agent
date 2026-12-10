@@ -184,3 +184,16 @@ The detailed design is in [the Phase 3 plan](phase_plans/phase_3.md), section 3.
 **The tools of Phase 3** (`app/agent/tools/`): `remember` (explicit requests only, with the extractor's checks), `forget` (by ID, at once), `recall_memory`, `list_known`, `set_language` (column and preference fact together), `current_time`.
 
 **Crash recovery.** Five crash points cover a run (`after_run_open`, `after_tool_request`, `after_journal`, `in_write_tool`, `after_tool`); the test kills the real worker at each of the nine points during a scripted `remember` run and finds one fact, one finished call and one reply.
+
+## 8. Reminders (Phase 4)
+
+The detailed design is in [the Phase 4 plan](phase_plans/phase_4.md), section 3. A reminder goes from a tool call to a WhatsApp message in four steps, each in one transaction:
+
+1. **Set.** `set_reminder` (a transactional WRITE, `app/agent/tools/reminders.py`) checks the local time (`app/reminders/schedule.py`), stores the row in `reminders` and schedules the job of its first occurrence, with the key `reminder:<id>:<epoch>`. The model gives a local date and time; code does no language parsing.
+2. **Fire.** The jobs loop claims the job at its time. Its finish step (`app/reminders/firing.py`, in the transaction that completes the job) checks the reminder still wants this occurrence, writes one `reminder_occurrences` row (unique per reminder and time) and one `reminder_due` inbox event (key `occurrence:<id>`), and schedules the next occurrence of a repeat. More than 6 hours late it is `missed` and nothing is sent.
+3. **Send.** The chat worker claims the user for the event. `app/worker/reminder_turn.py` writes the message as a draft (and as an assistant message, so the model knows what it reminded about) and the Phase 1 send protocol sends it once. `Outbox` picks the form when it sends: buttons inside the 24-hour window, the template from `outbound_messages.content` outside it, `held` if there is none.
+4. **Press.** A button press (`rem:<occurrence>:done|s10|s60`, `chk:<occurrence>:yes|no`) is handled by code and hidden from the model.
+
+**Silence.** A repeat whose user has sent nothing for 3 days asks whether to go on (with the approved template set in `REMINDER_CHECK_TEMPLATE`) and stops without an answer after 12 hours (the `reminder_answer` job); with no template it stops at once. Stopped and missed reminders are listed by a fixed text before the reply to the user's next message.
+
+**Crash recovery.** Two more crash points (`in_reminder_fire` inside the firing transaction, `after_job` after it), with `after_draft`, `after_sending` and `after_accept` of the send: the test kills the real worker at each and finds one occurrence and one message at the stand-in Meta. Two workers racing for the same due job fire it once.
