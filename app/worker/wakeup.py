@@ -17,7 +17,7 @@ from app.core.logging import get_logger
 
 logger = get_logger("worker.wakeup")
 
-WORKER_LOCK_NAMESPACE = 7302  # pg_advisory_lock(namespace, hashtext(host))
+WORKER_LOCK_NAMESPACE = 7302  # pg_advisory_lock(namespace, hashtext(host/schema))
 CONNECT_TIMEOUT_S = 10
 WATCHDOG_INTERVAL_S = 15.0
 WATCHDOG_TIMEOUT_S = 5.0
@@ -91,8 +91,13 @@ class Listener:
 
     async def _listen(self, conn: asyncpg.Connection) -> None:
         """Hold the worker lock and listen until the connection dies or a restart is asked."""
+        # One worker per PC and schema: an advisory lock covers the whole database, and
+        # a worker of another schema (the reminder soak, a test) shares no table with
+        # this one. The real database has one schema, so there it is one per PC.
         got_lock = await conn.fetchval(
-            "SELECT pg_try_advisory_lock($1, hashtext($2))", WORKER_LOCK_NAMESPACE, self._host
+            "SELECT pg_try_advisory_lock($1, hashtext($2 || '/' || current_schema()))",
+            WORKER_LOCK_NAMESPACE,
+            self._host,
         )
         if not got_lock:
             raise AnotherWorkerRunning(self._host)

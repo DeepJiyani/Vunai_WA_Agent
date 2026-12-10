@@ -145,10 +145,13 @@ def _fill(template: str, values: dict[str, str]) -> str:
 
 
 def format_now(now: datetime) -> str:
-    """Format as Indian Standard Time, e.g. 'Saturday, 28 November 2026, 7:45 PM IST'."""
+    """Format as Indian Standard Time, e.g. 'Saturday, 28 November 2026, 7:45 PM IST
+    (2026-11-28 19:45)'. The form in brackets is the one the reminder tools take: the
+    model swapped day and month when it wrote it from the words (10 December 2026).
+    """
     local = now.astimezone(IST)
     hour = local.strftime("%I").lstrip("0")
-    return f"{local:%A, %d %B %Y}, {hour}:{local:%M %p} IST"
+    return f"{local:%A, %d %B %Y}, {hour}:{local:%M %p} IST ({local:%Y-%m-%d %H:%M})"
 
 
 def load_prompt(provider: str, model: str | None = None) -> PromptBundle:

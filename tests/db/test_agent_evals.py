@@ -7,7 +7,7 @@ import asyncpg
 from app.core.config import Settings
 from app.integrations.fake_client import FakeClient, fake_tool_turn
 from evals.agent_report import load_results, render_markdown, totals, write_results
-from evals.agent_runner import AgentPlay, claimed, eval_deps
+from evals.agent_runner import FIXED_INSTEAD, AgentPlay, claimed, eval_deps
 from evals.agent_scenarios import AgentScenario, load_agent_scenarios
 from evals.memory_runner import EvalLimiter, NoWhatsApp
 from tests.support.chat import turn_deps
@@ -76,7 +76,7 @@ async def test_a_claim_without_the_tool_is_a_false_claim(
     failed = [(c.kind, c.name) for c in result.checks if not c.passed]
     assert failed == [
         ("tool", "done: forget"),
-        ("claim", "claims forgot"),
+        ("claim", FIXED_INSTEAD),  # the claim was made twice, so it was never sent
         ("stored", "no fact has cricket"),
     ]
     assert not result.right_tools and result.false_claims == 1
@@ -105,7 +105,7 @@ async def test_the_report_states_the_gate(
     assert loaded == [result]
     assert totals(loaded).passed is False
     report = render_markdown(loaded)
-    assert "**Gate G1: not passed.**" in report and "FAILED claim: claims forgot" in report
+    assert "**Gate G1: not passed.**" in report and f"FAILED claim: {FIXED_INSTEAD}" in report
 
 
 def test_claims_are_found_in_every_language() -> None:
@@ -117,6 +117,8 @@ def test_claims_are_found_in_every_language() -> None:
     assert claimed("Theek hai, 8 baje yaad dila denge.") == ["reminder"]
     assert claimed("ठीक है, 8 बजे याद दिला देंगे") == ["reminder"]
     assert claimed("સારું, 8 વાગ્યે યાદ અપાવીશું") == ["reminder"]
+    assert claimed("I'll set that for 9:30 PM tonight.") == ["reminder"]
+    assert claimed("Reminder set kar diya hai, 9:30 baje.") == ["reminder"]
     assert claimed("Kitne baje yaad dilaoon?") == []
     assert claimed("Sorry, I can't save card numbers") == []
     assert claimed("card number save kari shakay nahi") == []

@@ -123,9 +123,14 @@ def check_first(first_local: datetime, timezone: str, now: datetime) -> datetime
     """
     first = to_utc(first_local, timezone)
     if first < now + MIN_LEAD:
+        # The model sometimes writes 9:30 PM as 09:30: say the time now and the clock,
+        # so it can call again with the right time instead of giving up.
         raise ScheduleError(
             "in_the_past",
-            f"{describe(first, timezone)} has already passed or is less than a minute away.",
+            f"{describe(first, timezone)} has already passed or is less than a minute away; "
+            f"it is now {describe(now, timezone)}. The time is on the 24-hour clock "
+            "(9:30 PM is 21:30). If the user meant a later time, call again with it; "
+            "otherwise ask them.",
         )
     if first > now + MAX_AHEAD:
         raise ScheduleError("too_far", "A reminder can be at most a year ahead.")

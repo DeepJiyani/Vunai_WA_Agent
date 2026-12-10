@@ -35,6 +35,14 @@ _REASONING = re.compile(
 )
 
 
+def _writes_a_call(text: str, tools: Sequence[ToolSpec]) -> bool:
+    """Whether the reply is a tool call written out as text ("call:set_reminder(when=
+    ...)" or "set_reminder(remind_at=...)"), seen in the time-phrase evals on 10
+    December 2026. Such a text would reach the user as it is."""
+    names = "|".join(re.escape(tool.name) for tool in tools)
+    return re.search(rf"\b(?:{names})\s*\(", text) is not None
+
+
 class ReplyFailure(IntegrationError):
     """The model answered, but not with a reply that can be sent.
 
@@ -119,6 +127,8 @@ async def generate_reply(
         problem = "wrong_script"
     if problem is None and _REASONING.search(text):
         problem = "reasoning"
+    if problem is None and tools and _writes_a_call(text, tools):
+        problem = "tool_text"
     if problem:
         raise ReplyFailure(problem, result)
     return BotReply(

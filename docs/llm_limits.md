@@ -51,7 +51,7 @@ A normal session costs its replies plus 2 utility calls and 1 embedding when it 
 
 **Calls of a reply (Phase 3).** Plain chat is still one call. A reply that uses a tool takes one more call per round of tools: "remember this" or "what time is it" is 2 calls, "forget that" usually 3 (find the fact, delete it, reply). A run never takes more than 8 calls (the eighth without tools); a reply whose numbers came from nowhere is written again once, which counts among the 8. Every call declares the six tools: 718 input tokens as Gemini counts them (9 December 2026), so the chat budget went from 6,000 to 8,000 input tokens.
 
-**Phase 4.** Eleven tools are declared on every call (the five reminder tools added): 1,777 input tokens, and the fixed prompt is 3,076 (measured with Gemini's counter on 10 December 2026, after the last change to tools.md). To keep about the same room for recent messages, the chat budget went from 8,000 to 9,500 input tokens (decision D16 in the Phase 4 plan). "Remind me tomorrow at 8" is 2 calls. A reminder firing, a button press and the missed or stopped notices are code: no model call.
+**Phase 4.** Eleven tools are declared on every call (the five reminder tools added): 1,829 input tokens, and the fixed prompt is 3,089 (measured with Gemini's counter on 10 December 2026, after the last changes at the gate). To keep about the same room for recent messages, the chat budget went from 8,000 to 9,500 input tokens (decision D16 in the Phase 4 plan). "Remind me tomorrow at 8" is 2 calls. A reminder firing, a button press and the missed or stopped notices are code: no model call.
 
 ## 3. Smoke test results
 

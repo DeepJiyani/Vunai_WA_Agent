@@ -10,7 +10,7 @@ import pytest
 
 from app.db.repos import events
 from app.db.repos.events import INBOX_CHANNEL
-from app.worker.wakeup import AnotherWorkerRunning, Listener
+from app.worker.wakeup import WORKER_LOCK_NAMESPACE, AnotherWorkerRunning, Listener
 from tests.db.helpers import active_user
 
 
@@ -45,11 +45,19 @@ async def test_a_killed_listener_reconnects_and_wakes_the_worker(
     db: asyncpg.Connection, test_dsn: str
 ) -> None:
     wake = asyncio.Event()
-    async with listening(test_dsn, host(), wake) as listener:
+    name = host()
+    async with listening(test_dsn, name, wake) as listener:
         wake.clear()
+        # Only this test's listener: the one holding its worker lock (another worker,
+        # such as the reminder soak's, may be listening on this database too).
         killed = await db.fetch(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE application_name = 'wa_agent_listener' AND datname = current_database()"
+            "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a "
+            "JOIN pg_locks l ON l.pid = a.pid "
+            "WHERE a.application_name = 'wa_agent_listener' AND a.datname = current_database() "
+            "AND l.locktype = 'advisory' AND l.classid = $1 "
+            "AND l.objid = (hashtext($2 || '/public')::bigint & 4294967295)::oid",
+            WORKER_LOCK_NAMESPACE,
+            name,
         )
         assert len(killed) == 1
         await asyncio.wait_for(wake.wait(), 10)

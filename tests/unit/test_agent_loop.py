@@ -412,6 +412,16 @@ async def test_a_claim_without_the_tool_is_written_again_once() -> None:
     assert again.options.tool_choice == "none"
 
 
+async def test_a_claim_made_again_is_never_sent() -> None:
+    """Seen on 10 December 2026: a failed set_reminder, then "yaad dila dunga" twice."""
+    rig = Rig("Theek hai, 9:30 PM par yaad dila dunga.", "Theek hai, yaad dila dunga.")
+    result = await rig.run()
+    assert len(rig.client.calls) == 2
+    assert not result.from_model
+    assert "yaad dila" not in result.text
+    assert result.text == fallback_text("model_failure", "en")
+
+
 async def test_a_denial_is_no_claim() -> None:
     rig = Rig("Aisi koi baat saved hi nahi thi.")
     await rig.run()

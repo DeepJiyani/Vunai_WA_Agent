@@ -59,6 +59,41 @@ async def test_the_models_notes_instead_of_a_reply_are_unusable(leaked: str) -> 
     assert failure.value.kind == "reasoning"
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        'call:set_reminder(when="2026-12-12 12:00", text="છોડને પાણી આપવાનું")',
+        'set_reminder(remind_at="2026-12-10 21:30", message="oven check karna")',
+    ],
+)
+async def test_a_tool_call_written_as_text_is_unusable(written: str) -> None:
+    """Seen in the time-phrase evals on 10 December 2026: it would reach the user."""
+    spec = ToolSpec("set_reminder", "Set one.", {"type": "object", "properties": {}})
+    with pytest.raises(ReplyFailure) as failure:
+        await generate_reply(
+            FakeClient([written]),
+            load_prompt("gemini", "m"),
+            HISTORY,
+            now=NOW,
+            turn_hint="HINT",
+            tools=(spec,),
+        )
+    assert failure.value.kind == "tool_text"
+
+
+async def test_a_tool_name_in_plain_words_is_fine() -> None:
+    spec = ToolSpec("set_reminder", "Set one.", {"type": "object", "properties": {}})
+    reply = await generate_reply(
+        FakeClient(["Done, reminder set for 9:30 PM (today)."]),
+        load_prompt("gemini", "m"),
+        HISTORY,
+        now=NOW,
+        turn_hint="HINT",
+        tools=(spec,),
+    )
+    assert reply.text.startswith("Done")
+
+
 async def test_a_reply_about_some_user_manual_is_fine() -> None:
     reply = await reply_from(FakeClient(["Check the user manual of the phone first."]))
     assert reply.text.startswith("Check the user manual")

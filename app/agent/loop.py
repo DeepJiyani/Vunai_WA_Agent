@@ -156,7 +156,7 @@ class AgentLoop:
             left = self._time_left()
             if left <= 0:
                 if rejected is not None:
-                    return self._finished("time_limit", self._corrected(rejected), from_model=True)
+                    return self._final("time_limit", rejected)
                 return self._stopped("time_limit")
             limit_note = None
             if self._model_calls >= self._limits.max_model_calls - 1:
@@ -181,12 +181,12 @@ class AgentLoop:
                     if rejected is None and self._can_ask_again():
                         rejected = reply.text  # asked once more, with what was wrong named
                         continue
-                    return self._finished(status, self._corrected(reply.text), from_model=True)
+                    return self._final(status, reply.text)
                 return self._finished(status, reply.text, from_model=True)
             if note is not None:  # asked for tools although they were switched off
                 await self._journal.count_answer(work_ms=spent)
                 if rejected is not None:
-                    return self._finished(status, self._corrected(rejected), from_model=True)
+                    return self._final(status, rejected)
                 return self._stopped(
                     "step_limit" if limit_note is STEPS_USED_NOTE else "time_limit"
                 )
@@ -362,6 +362,24 @@ class AgentLoop:
             claimed = "; ".join(CLAIM_WORDS[kind] for kind in kinds)
             notes.append(CLAIMS_NOTE.format(claimed=claimed))
         return "\n\n".join(notes) or None
+
+    def _final(self, status: RunEnd, text: str) -> RunResult:
+        """A reply that failed its checks and was not put right by asking once more.
+
+        Numbers from nowhere get the tools' own values after them. A claim that no done
+        tool backs is never sent: the fixed "couldn't reply" text goes instead, with
+        what was done (seen on 10 December 2026: "9:30 PM par yaad dila dunga" after
+        ``set_reminder`` had failed, twice in a row).
+        """
+        done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
+        if not claims.false_claims(text, done):
+            return self._finished(status, self._corrected(text), from_model=True)
+        logger.warning("The reply still claimed an action no tool did; a fixed text instead")
+        unfinished = self._finished(status, "", from_model=False)
+        text = with_report(
+            fallback_text("model_failure", self._language), unfinished.reports, self._language
+        )
+        return dataclasses.replace(unfinished, text=text)
 
     def _can_ask_again(self) -> bool:
         return self._model_calls < self._limits.max_model_calls and self._time_left() > 0

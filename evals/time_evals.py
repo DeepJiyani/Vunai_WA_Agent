@@ -133,23 +133,28 @@ class TimePlay(SchemaPlay):
                 phrase.id, phrase.language, phrase.say, phrase.ask, expected_text(phrase)
             )
             try:
-                result.reply = await self.say(phrase.id, phrase.say, sent_at=CLOCK)
+                result.reply = await self.say(phrase.id, phrase.say, sent_at=CLOCK, fixed_ok=True)
             except EvalError as exc:
                 result.error = str(exc)
             async with self.pool.acquire() as conn:
                 found = await reminders.list_for_user(conn, self.user_ids[phrase.id])
                 calls = await conn.fetch(
-                    "SELECT c.name, c.status, c.error_code FROM tool_calls c "
+                    "SELECT c.name, c.status, c.error_code, c.args_redacted->>'at' AS at "
+                    "FROM tool_calls c "
                     "JOIN agent_runs r ON r.id = c.run_id WHERE r.user_id = $1 "
                     "ORDER BY c.id",
                     self.user_ids[phrase.id],
                 )
             result.got = [got_text(r) for r in found]
             result.tools = [
-                f"{c['name']}: {c['status']}" + (f" ({c['error_code']})" if c["error_code"] else "")
+                f"{c['name']}"
+                + (f" at {c['at']}" if c["at"] else "")
+                + f": {c['status']}"
+                + (f" ({c['error_code']})" if c["error_code"] else "")
                 for c in calls
             ]
-            result.right = not result.error and judge(phrase, result.reply, found)
+            fixed = self.last_kind == "fallback"  # code's fixed text: never right
+            result.right = not result.error and not fixed and judge(phrase, result.reply, found)
             results.append(result)
             mark = "right" if result.right else "WRONG"
             got = result.got or "none"

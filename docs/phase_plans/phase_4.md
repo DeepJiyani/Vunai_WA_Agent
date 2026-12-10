@@ -298,7 +298,7 @@ Each step ends with `scripts\check.ps1` green and one local commit.
 
 | | Change | Why |
 |---|---|---|
-| D16 | The chat budget goes from 8,000 to 9,500 input tokens (`CONTEXT_TOKEN_BUDGET`) | Measured with Gemini's counter in step 9: the eleven tool declarations are 1,777 tokens and the fixed prompt 3,036 (3,076 after the last prompt change in step 14). At 8,000 the recent messages would have had less room than in Phase 3 |
+| D16 | The chat budget goes from 8,000 to 9,500 input tokens (`CONTEXT_TOKEN_BUDGET`) | Measured with Gemini's counter in step 9: the eleven tool declarations are 1,777 tokens and the fixed prompt 3,036 (3,089 and 1,829 after the prompt changes at the gate). At 8,000 the recent messages would have had less room than in Phase 3 |
 | D17 | Without `REMINDER_CHECK_TEMPLATE`, a silent repeat stops at once instead of asking | The risk table's fallback, built as a setting: the question is sent only with an approved template the owner chose |
 | D18 | `reminder_check_v1` came back approved but re-classed as Marketing; it is not used until the owner decides | The risk table: the choice comes to the owner before anything is sent with it |
 | | The soak's two silent users wrote 25 hours before the start (their reminders, too, were set then) | So the silence rule is reached at about 47 hours and settled within the 72-hour run |

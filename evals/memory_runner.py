@@ -243,6 +243,7 @@ class SchemaPlay:
         self.schema = schema
         self.user_ids: dict[str, int] = {}
         self.phones: dict[str, str] = {}
+        self.last_kind = ""  # of the last answer: "reply", or "fallback" (a fixed text)
 
     async def add_users(self, names: Sequence[str]) -> None:
         """Invite each user, with a phone number of their own."""
@@ -251,9 +252,12 @@ class SchemaPlay:
                 self.phones[name] = f"91980000{index:04d}"
                 self.user_ids[name] = (await users.invite(conn, phone=self.phones[name])).id
 
-    async def say(self, user: str, text: str, *, sent_at: datetime | None = None) -> str:
+    async def say(
+        self, user: str, text: str, *, sent_at: datetime | None = None, fixed_ok: bool = False
+    ) -> str:
         """The user writes ``text`` (sent at ``sent_at``, by default now); returns the
-        bot's reply."""
+        bot's reply. With ``fixed_ok`` a fixed text from code counts as the reply too;
+        ``last_kind`` says which it was."""
         user_id = self.user_ids[user]
         async with self.pool.acquire() as conn:
             last_sent = await conn.fetchval(
@@ -283,8 +287,9 @@ class SchemaPlay:
         if self.limiter_is_out():
             raise DayUsedUp
         kinds = [row["kind"] for row in sent]
-        if kinds != ["reply"]:
+        if kinds != ["reply"] and not (fixed_ok and kinds == ["fallback"]):
             raise EvalError(f"user {user} got {kinds or 'nothing'} instead of one reply")
+        self.last_kind = kinds[0]
         return sent[0]["body"]
 
     async def work(self) -> None:

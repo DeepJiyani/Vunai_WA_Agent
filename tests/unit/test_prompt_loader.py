@@ -82,7 +82,7 @@ def test_version_changes_with_static_inputs() -> None:
 
 def test_format_now_converts_to_ist() -> None:
     utc_noon = datetime.fromisoformat("2026-11-28T12:00:00+00:00")
-    assert format_now(utc_noon) == "Saturday, 28 November 2026, 5:30 PM IST"
+    assert format_now(utc_noon) == "Saturday, 28 November 2026, 5:30 PM IST (2026-11-28 17:30)"
 
 
 # --- the memory block (U8) -------------------------------------------------------------

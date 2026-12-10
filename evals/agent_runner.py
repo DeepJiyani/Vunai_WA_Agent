@@ -40,6 +40,7 @@ from evals.reply_cache import CachedClient
 
 USER = "a"
 CheckKind = Literal["tool", "claim", "reply", "script", "stored"]
+FIXED_INSTEAD = "a reply of its own (code sent a fixed text instead)"
 
 
 @dataclass
@@ -191,18 +192,23 @@ class AgentPlay(SchemaPlay):
             emoji = emoji or has_emoji(turn.turn.user)
             async with self.pool.acquire() as conn:
                 before = await conn.fetchval("SELECT COALESCE(max(id), 0) FROM tool_calls")
-            reply = await self.say(USER, turn.turn.user)
+            reply = await self.say(USER, turn.turn.user, fixed_ok=True)
             async with self.pool.acquire() as conn:
                 rows = await conn.fetch(
                     "SELECT name, status FROM tool_calls WHERE id > $1 ORDER BY id", before
                 )
             calls = [(row["name"], row["status"]) for row in rows]
+            checks = turn_checks(turn, reply, calls, emoji)
+            if self.last_kind == "fallback":
+                # Code sent a fixed text: the model's reply could not be used, most often
+                # because it kept claiming an action no tool did. Counted as a false claim.
+                checks.append(Check("claim", FIXED_INSTEAD, False))
             self.result.turns.append(
                 AgentTurnResult(
                     said=turn.turn.user,
                     reply=reply,
                     calls=[f"{name}: {status}" for name, status in calls],
-                    checks=turn_checks(turn, reply, calls, emoji),
+                    checks=checks,
                 )
             )
 

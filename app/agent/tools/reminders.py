@@ -34,8 +34,9 @@ MAX_REMINDERS_PER_USER = 100  # open ones (active or asking)
 MIN_SNOOZE, MAX_SNOOZE = 5, 1440  # minutes
 
 AT = (
-    "The local date and time in the user's time zone, as YYYY-MM-DD HH:MM, read from "
-    "the date and time in your instructions ('kal savare 8' is tomorrow at 08:00)."
+    "The local date and time in the user's time zone, as YYYY-MM-DD HH:MM on the 24-hour "
+    "clock, read from the date and time in your instructions ('kal savare 8' is tomorrow "
+    "at 08:00; 9:30 PM is 21:30)."
 )
 REPEAT = (
     "none (once), daily, weekdays (Monday to Friday), weekly (on 'days'), monthly (on the "
