@@ -5,6 +5,7 @@ import itertools
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import asyncpg
 
@@ -34,6 +35,7 @@ async def incoming(
     sent_ago: timedelta = timedelta(0),
     waited_seconds: float = 10,
     expect: SaveOutcome = "saved",
+    details: dict[str, Any] | None = None,
 ) -> str:
     """Save a message as the webhook would; returns its WhatsApp ID.
 
@@ -50,6 +52,7 @@ async def incoming(
         type=type,
         text=text,
         reply_to_wa_id=reply_to,
+        details=details or {},
     )
     saved = await save_message(pool, message)
     assert saved.outcome == expect

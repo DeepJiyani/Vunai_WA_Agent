@@ -31,7 +31,7 @@ from app.memory.embedder import Embedder, embed_user_facts
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox, Sender
-from app.worker import agent_turn, command_turn, session_work
+from app.worker import agent_turn, command_turn, reminder_turn, session_work
 
 logger = get_logger("worker.turn")
 
@@ -126,6 +126,16 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         return await command_turn.delete_now(deps, claim, user)
     session_id = session.id if session else None
 
+    # Due reminders and presses of their buttons are code's work, done before the rest.
+    done_by_code = await reminder_turn.handle(deps, claim, user, outbox, batch, inbound)
+    if done_by_code:
+        handled_messages = {e.message_id for e in batch if e.id in done_by_code}
+        batch = [e for e in batch if e.id not in done_by_code]
+        event_ids = [e.id for e in batch]
+        inbound = [m for m in inbound if m.id not in handled_messages]
+        if not batch:
+            return 0
+
     chat = [m for m in inbound if m.type not in context.SILENT_TYPES]
     if not chat:  # only reactions and the like: nothing to answer
         await _commit(deps, claim, event_ids, body=None, session_id=session_id)
@@ -133,6 +143,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     command = await command_turn.run_command(deps, claim, user, outbox, batch, chat)
     if not isinstance(command, command_turn.NotACommand):
         return command
+    await reminder_turn.tell_missed(deps, claim, user, outbox)
 
     typed = "\n".join(m.text for m in chat if m.text)
     language = fallbacks.language_for(user.language, typed)

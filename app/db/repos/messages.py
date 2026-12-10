@@ -165,13 +165,14 @@ class Inbound:
     text: str | None
     reply_to_wa_id: str | None
     sent_at: datetime
+    payload: dict[str, Any] | None = None  # e.g. the ID of a pressed button
 
 
 async def by_ids(conn: Connection, message_ids: list[int]) -> list[Inbound]:
     """The user's messages with these IDs, oldest first."""
     rows = await conn.fetch(
         """
-        SELECT id, wa_message_id, type, text, reply_to_wa_id, sent_at
+        SELECT id, wa_message_id, type, text, reply_to_wa_id, sent_at, payload
         FROM messages
         WHERE id = ANY($1::bigint[]) AND role = 'user'
         ORDER BY id
