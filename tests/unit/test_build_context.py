@@ -23,7 +23,7 @@ from app.db.repos.messages import HistoryMessage, Role
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 BUNDLE = load_prompt("gemini", model="m")
-BUDGET = 8000
+BUDGET = 9500
 # What every Gemini call spends before memory and history: the fixed prompt, the notes
 # for the turn, the tool declarations and the share of the tools' results.
 FIXED_SHARE = FIXED_PROMPT_TOKENS + TURN_NOTES_TOKENS + TOOL_DECLARATIONS_TOKENS
@@ -201,7 +201,7 @@ def test_a_fact_that_no_longer_fits_is_skipped_and_a_shorter_one_is_kept() -> No
 
 
 def test_the_fixed_prompt_is_still_the_size_that_was_measured() -> None:
-    """Gemini counted 2,793 tokens (estimate 4,161). If the prompt grows, measure again
+    """Gemini counted 3,036 tokens (estimate 4,543). If the prompt grows, measure again
     (scripts/calibrate_tokens.py explains how) and raise FIXED_PROMPT_TOKENS."""
     fixed = BUNDLE.render(NOW, "").fixed
     assert estimate_tokens(fixed) <= FIXED_PROMPT_TOKENS * 1.5

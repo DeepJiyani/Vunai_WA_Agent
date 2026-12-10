@@ -20,7 +20,7 @@ from tests.support.chat import incoming, turn_deps
 from tests.support.fakes import FakeSender
 
 PHONE = "919800000001"
-BUDGET = 8000
+BUDGET = 9500
 GUJARATI = "આજે ઓફિસમાં આખો દિવસ મીટિંગ જ ચાલી, માથું દુખે છે અને હજુ ઘણું કામ બાકી છે"
 HINDI = "आज ऑफिस में पूरा दिन मीटिंग ही चली, सिर दुख रहा है और अभी बहुत काम बाकी है"
 

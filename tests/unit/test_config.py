@@ -81,5 +81,5 @@ def test_the_context_budget_replaced_the_message_count(monkeypatch: pytest.Monke
     """An old .env may still set CONTEXT_MESSAGES: it is ignored, not an error."""
     monkeypatch.setenv("CONTEXT_MESSAGES", "20")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert settings.CONTEXT_TOKEN_BUDGET == 8000 and settings.SESSION_GAP_MINUTES == 45
+    assert settings.CONTEXT_TOKEN_BUDGET == 9500 and settings.SESSION_GAP_MINUTES == 45
     assert not hasattr(settings, "CONTEXT_MESSAGES")

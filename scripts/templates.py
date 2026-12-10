@@ -23,6 +23,7 @@ from app.reminders.texts import TEXTS
 from scripts._console import use_utf8_console
 
 LANGUAGES = ("en", "gu", "hi")
+TIMEOUT_S = 60.0
 EXAMPLE = {"en": "Drink water", "gu": "પાણી પીવું", "hi": "पानी पीना"}
 
 
@@ -59,20 +60,35 @@ def endpoint() -> tuple[str, dict[str, str]]:
     return url, {"Authorization": f"Bearer {settings.META_ACCESS_TOKEN}"}
 
 
-def status() -> None:
+def existing() -> list[dict[str, Any]]:
+    """Every template of the account, with its language, status and category."""
     url, headers = endpoint()
     response = httpx.get(
-        url, params={"fields": "name,language,status,category", "limit": 100}, headers=headers
+        url,
+        params={"fields": "name,language,status,category", "limit": 100},
+        headers=headers,
+        timeout=TIMEOUT_S,
     )
     response.raise_for_status()
-    for item in sorted(response.json().get("data", []), key=lambda t: (t["name"], t["language"])):
+    return list(response.json().get("data", []))
+
+
+def status() -> None:
+    for item in sorted(existing(), key=lambda t: (t["name"], t["language"])):
         print(f"{item['name']:22} {item['language']:4} {item['status']:10} {item['category']}")
 
 
 def submit(name: str) -> None:
+    """Submit every language of `name` that Meta does not have yet."""
     url, headers = endpoint()
+    have = {t["language"] for t in existing() if t["name"] == name}
     for language in LANGUAGES:
-        response = httpx.post(url, json=TEMPLATES[name](language), headers=headers)
+        if language in have:
+            print(f"{name} {language}: already submitted")
+            continue
+        response = httpx.post(
+            url, json=TEMPLATES[name](language), headers=headers, timeout=TIMEOUT_S
+        )
         answer = response.json()
         if response.is_success:
             print(f"{name} {language}: submitted, status {answer.get('status')}, "
