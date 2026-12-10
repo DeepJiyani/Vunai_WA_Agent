@@ -1,6 +1,6 @@
 """STOP, START and "delete my data" in the turn (D14 to D16)."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import asyncpg
@@ -11,6 +11,7 @@ from app.db.repos import (
     conversations,
     memories,
     memory_embeddings,
+    reminders,
     tool_calls,
     users,
 )
@@ -18,6 +19,7 @@ from app.integrations.fake_client import FAKE_MODEL, FakeClient, fake_embedding
 from app.integrations.whatsapp_client import NotSent
 from app.messaging import commands, fallbacks
 from app.messaging.privacy import contact_hash
+from app.reminders.schedule import Repeat
 from app.worker.turn import run_turn
 from tests.db.helpers import active_user, take_lock, value
 from tests.db.table_convention import ALLOWED_WITHOUT_USER
@@ -202,10 +204,22 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
             )
         ],
     )  # fmt: skip
+    reminder = await reminders.add(
+        db,
+        user_id=user.id,
+        text="Call the doctor",
+        timezone="Asia/Kolkata",
+        first_local=datetime(2026, 12, 11, 8, 0),
+        repeat=Repeat(),
+        next_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    await reminders.add_occurrence(
+        db, reminder_id=reminder.id, user_id=user.id, due_at=datetime.now(UTC), outcome="due"
+    )
     tables = await user_tables(db)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)
     assert {"sessions", "memories", "memory_embeddings", "jobs"} <= set(tables)
-    assert {"agent_runs", "tool_calls"} <= set(tables)
+    assert {"agent_runs", "tool_calls", "reminders", "reminder_occurrences"} <= set(tables)
     for table in tables:  # the user has a row in every one of them
         assert await rows(db, table) > 0, table
     calls = len(chat.model.calls)

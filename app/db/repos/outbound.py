@@ -14,7 +14,7 @@ from app.db.pool import Connection
 
 WINDOW_CLOSED_CODE = 131047  # Meta: more than 24 hours since the user's last message
 
-Kind = Literal["reply", "fallback", "notice", "admin"]
+Kind = Literal["reply", "fallback", "notice", "admin", "reminder"]
 _COLUMNS = (
     "id, user_id, kind, body, status, send_attempt, nonce, doubtful_retries, sending_at, "
     "check_after"

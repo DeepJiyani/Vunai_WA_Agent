@@ -1,4 +1,4 @@
-"""The ``jobs`` table: work to do at a set time (housekeeping now; reminders later).
+"""The ``jobs`` table: work to do at a set time (housekeeping, reminder occurrences).
 
 A job is claimed with a lock that runs out, so a job whose worker died is picked up
 again. ``dedupe_key`` is unique only among open jobs: the same key can be scheduled
@@ -6,6 +6,7 @@ again once the earlier job is done.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from app.db.pool import Connection
@@ -28,16 +29,18 @@ async def schedule(
     *,
     kind: str,
     in_seconds: float = 0,
+    at: datetime | None = None,
     user_id: int | None = None,
     payload: dict[str, Any] | None = None,
     dedupe_key: str | None = None,
     max_attempts: int = 5,
 ) -> int | None:
-    """Add a job due ``in_seconds`` from now; None if an open job has the same key."""
+    """Add a job due at ``at``, or ``in_seconds`` from now; None if an open job has the
+    same key."""
     return await conn.fetchval(
         """
         INSERT INTO jobs (kind, due_at, user_id, payload, dedupe_key, max_attempts)
-        VALUES ($1, now() + make_interval(secs => $2), $3, $4, $5, $6)
+        VALUES ($1, COALESCE($7, now() + make_interval(secs => $2)), $3, $4, $5, $6)
         ON CONFLICT (dedupe_key) WHERE status IN ('pending', 'running') DO NOTHING
         RETURNING id
         """,
@@ -47,7 +50,17 @@ async def schedule(
         payload,
         dedupe_key,
         max_attempts,
+        at,
     )
+
+
+async def cancel_pending(conn: Connection, dedupe_key: str) -> bool:
+    """Drop a job that has not started; False if there is none. A running job is left
+    alone: its handler checks again whether it still has work to do."""
+    result = await conn.execute(
+        "DELETE FROM jobs WHERE dedupe_key = $1 AND status = 'pending'", dedupe_key
+    )
+    return result == "DELETE 1"
 
 
 async def claim_due(conn: Connection, *, owner: str, lock_seconds: int) -> Job | None:
