@@ -14,6 +14,7 @@ from app.integrations.whatsapp_client import (
     Rejected,
     WhatsAppClient,
 )
+from app.messaging.content import Button, Content, Template, template_param
 
 Handler = Callable[[httpx.Request], httpx.Response]
 REF = "ob:7:1:abcd1234"
@@ -159,3 +160,81 @@ def test_graph_address_is_a_setting() -> None:
         WHATSAPP_PHONE_NUMBER_ID="123",
     )
     assert settings.whatsapp_messages_endpoint == "http://127.0.0.1:9911/v22.0/123/messages"
+
+
+# --- buttons and templates (Phase 4, U2) ---------------------------------------------
+
+
+def recording(seen: list[dict]) -> Handler:  # type: ignore[type-arg]
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"messages": [{"id": "wamid.OUT9"}]})
+
+    return handler
+
+
+async def test_a_text_with_reply_buttons(mock_settings: Settings) -> None:
+    seen: list[dict] = []  # type: ignore[type-arg]
+    buttons = [Button("rem:5:done", "Done"), Button("rem:5:s10", "Snooze 10 min")]
+    client = client_for(mock_settings, recording(seen))
+    assert await client.send_buttons("919800000001", "Reminder: call", buttons, ref=REF) == (
+        Accepted("wamid.OUT9")
+    )
+    body = seen[0]
+    assert body["type"] == "interactive" and body["biz_opaque_callback_data"] == REF
+    interactive = body["interactive"]
+    assert interactive["type"] == "button"
+    assert interactive["body"] == {"text": "Reminder: call"}
+    assert interactive["action"]["buttons"] == [
+        {"type": "reply", "reply": {"id": "rem:5:done", "title": "Done"}},
+        {"type": "reply", "reply": {"id": "rem:5:s10", "title": "Snooze 10 min"}},
+    ]
+
+
+async def test_a_template_with_a_parameter_and_quick_replies(mock_settings: Settings) -> None:
+    seen: list[dict] = []  # type: ignore[type-arg]
+    template = Template("reminder_check_v1", "gu", ("Call mummy",), ("chk:5:yes", "chk:5:no"))
+    await client_for(mock_settings, recording(seen)).send_template("9198", template, ref=REF)
+    sent = seen[0]["template"]
+    assert seen[0]["type"] == "template"
+    assert sent["name"] == "reminder_check_v1" and sent["language"] == {"code": "gu"}
+    assert sent["components"] == [
+        {"type": "body", "parameters": [{"type": "text", "text": "Call mummy"}]},
+        {
+            "type": "button",
+            "sub_type": "quick_reply",
+            "index": "0",
+            "parameters": [{"type": "payload", "payload": "chk:5:yes"}],
+        },
+        {
+            "type": "button",
+            "sub_type": "quick_reply",
+            "index": "1",
+            "parameters": [{"type": "payload", "payload": "chk:5:no"}],
+        },
+    ]
+
+
+async def test_a_refused_template_is_rejected_like_text(mock_settings: Settings) -> None:
+    client = client_for(mock_settings, lambda request: meta_error(400, 131042))
+    outcome = await client.send_template("9198", Template("reminder_v1", "en", ("x",)))
+    assert isinstance(outcome, Rejected) and outcome.code == 131042
+
+
+def test_a_template_parameter_is_one_short_line() -> None:
+    assert template_param("Call\n\nthe   doctor\tnow ") == "Call the doctor now"
+    long = template_param("x" * 300)
+    assert len(long) == 200 and long.endswith("…")
+
+
+def test_button_and_content_limits() -> None:
+    with pytest.raises(ValueError):
+        Button("id", "A title much longer than twenty")
+    with pytest.raises(ValueError):
+        Content(buttons=tuple(Button(f"b{n}", "t") for n in range(4)))
+    content = Content(
+        buttons=(Button("rem:1:done", "Done"),),
+        template=Template("reminder_v1", "hi", ("दवा",), ()),
+    )
+    assert Content.from_json(content.to_json()) == content
+    assert Content.from_json(None) == Content()

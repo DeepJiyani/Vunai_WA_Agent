@@ -9,6 +9,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
 
+MESSAGE_TYPES = frozenset({"text", "interactive", "template"})
+
 
 class FakeMeta:
     def __init__(self) -> None:
@@ -28,6 +30,12 @@ class FakeMeta:
             return [r for r in self.requests if r.get("type") == "text"]
 
     @property
+    def messages(self) -> list[dict[str, Any]]:
+        """Every message it accepted (text, interactive, template), in order."""
+        with self._lock:
+            return [r for r in self.requests if r.get("type") in MESSAGE_TYPES]
+
+    @property
     def read_marks(self) -> list[dict[str, Any]]:
         with self._lock:
             return [r for r in self.requests if r.get("status") == "read"]
@@ -43,10 +51,10 @@ class FakeMeta:
 
     def _record(self, body: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            if body.get("type") != "text":
+            if body.get("type") not in MESSAGE_TYPES:  # a read mark
                 self.requests.append(body)
                 return {"success": True}
-            sent = sum(1 for r in self.requests if r.get("type") == "text")
+            sent = sum(1 for r in self.requests if r.get("type") in MESSAGE_TYPES)
             message_id = f"wamid.META{sent + 1}"
             self.requests.append({**body, "id": message_id})
         return {

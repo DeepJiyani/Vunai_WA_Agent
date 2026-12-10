@@ -17,13 +17,18 @@ from app.integrations.base import (
 from app.integrations.fake_client import FAKE_MODEL, FakeAnswer, FakeCall, FakeClient, fake_result
 from app.integrations.whatsapp_client import Accepted, SendOutcome
 from app.memory import extractor, summarizer
+from app.messaging.content import Button, Template
 
 
 @dataclass(frozen=True)
 class SentText:
+    """One message that was sent: a text, a text with buttons, or a template."""
+
     to: str
-    body: str
+    body: str  # the text; for a template, "template <name>/<language>"
     ref: str | None
+    buttons: tuple[Button, ...] = ()
+    template: Template | None = None
 
 
 @dataclass
@@ -43,7 +48,20 @@ class FakeSender:
         self._outcomes = deque(self.outcomes)
 
     async def send_text(self, to: str, body: str, *, ref: str | None = None) -> SendOutcome:
-        message = SentText(to, body, ref)
+        return await self._send(SentText(to, body, ref))
+
+    async def send_buttons(
+        self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
+    ) -> SendOutcome:
+        return await self._send(SentText(to, body, ref, buttons=tuple(buttons)))
+
+    async def send_template(
+        self, to: str, template: Template, *, ref: str | None = None
+    ) -> SendOutcome:
+        body = f"template {template.name}/{template.language}"
+        return await self._send(SentText(to, body, ref, template=template))
+
+    async def _send(self, message: SentText) -> SendOutcome:
         self.sent.append(message)
         if self.during_send:
             await self.during_send(message)

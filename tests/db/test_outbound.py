@@ -10,6 +10,7 @@ import pytest
 from app.db.repos import heartbeats, outbound
 from app.db.repos.conversations import Claim, LockLost
 from app.integrations.whatsapp_client import Doubtful, NotSent, Rejected
+from app.messaging.content import Button, Content, Template
 from app.messaging.outbound import Outbox
 from tests.db.helpers import active_user, row, take_lock, value
 from tests.support.fakes import FakeSender, SentText
@@ -142,6 +143,54 @@ async def test_outside_the_window_the_reply_is_held_until_the_user_writes(
     assert await box.send_due() is True
     assert [m.body for m in sender.sent] == ["old reply", "new reply"]
     assert await status_of(db, held) == "sent" and await status_of(db, new) == "sent"
+
+
+REMINDER = Content(
+    buttons=(Button("rem:1:done", "Done"), Button("rem:1:s10", "Snooze 10 min")),
+    template=Template("reminder_v1", "en", ("Call the doctor",)),
+)
+
+
+async def reminder_draft(db: asyncpg.Connection, content: Content = REMINDER) -> tuple[Claim, int]:
+    user = await active_user(db, PHONE)
+    claim = await take_lock(db, user.id)
+    draft = await outbound.create_draft(
+        db, user_id=user.id, kind="reminder", body="Reminder: Call the doctor", content=content
+    )
+    return claim, draft
+
+
+async def test_inside_the_window_a_message_with_buttons_goes_with_them(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    claim, draft = await reminder_draft(db)
+    sender = FakeSender()
+    assert await outbox(worker_pool, sender, claim).send(draft) == "sent"
+    [sent] = sender.sent
+    assert sent.body == "Reminder: Call the doctor" and sent.buttons == REMINDER.buttons
+    assert sent.template is None
+
+
+async def test_outside_the_window_a_message_with_a_template_goes_as_the_template(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    claim, draft = await reminder_draft(db)
+    await db.execute("UPDATE conversations SET last_user_message_at = now() - interval '2 days'")
+    sender = FakeSender()
+    assert await outbox(worker_pool, sender, claim).send(draft) == "sent"
+    [sent] = sender.sent
+    assert sent.template == REMINDER.template and sent.buttons == ()
+    assert await status_of(db, draft) == "sent"
+
+
+async def test_outside_the_window_buttons_alone_are_held(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    claim, draft = await reminder_draft(db, Content(buttons=REMINDER.buttons))
+    await db.execute("UPDATE conversations SET last_user_message_at = now() - interval '2 days'")
+    sender = FakeSender()
+    assert await outbox(worker_pool, sender, claim).send(draft) == "held"
+    assert sender.sent == []
 
 
 async def test_meta_saying_the_window_is_closed_holds_the_reply(

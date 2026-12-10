@@ -27,11 +27,10 @@ from app.db.repos.messages import Inbound
 from app.db.repos.outbound import Kind
 from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import LlmLimiter
-from app.integrations.whatsapp_client import SendOutcome
 from app.memory.embedder import Embedder, embed_user_facts
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
-from app.messaging.outbound import Outbox
+from app.messaging.outbound import Outbox, Sender
 from app.worker import agent_turn, command_turn, session_work
 
 logger = get_logger("worker.turn")
@@ -40,8 +39,8 @@ MAX_EVENTS = 20  # handled in one turn; the rest wait for the next
 MAX_EVENT_ATTEMPTS = 3  # turns that may start on an event before it gets the fallback
 
 
-class WhatsApp(Protocol):
-    async def send_text(self, to: str, body: str, *, ref: str | None = None) -> SendOutcome: ...
+class WhatsApp(Sender, Protocol):
+    """What a turn needs of WhatsApp: the sends of the outbox, and the read mark."""
 
     async def mark_read(self, wa_message_id: str, *, typing: bool = True) -> bool: ...
 

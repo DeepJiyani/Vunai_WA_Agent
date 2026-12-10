@@ -2,7 +2,7 @@
 
     draft -> sending -> sent -> delivered -> read
                |-> draft again (certainly not sent; retried with a growing wait)
-               |-> held (24-hour window closed; released when the user writes)
+               |-> held (24-hour window closed and no template; released when the user writes)
                |-> failed (Meta refused it, or the retries ran out)
                '-> stays sending when in doubt, until ``check_after``
 
@@ -13,9 +13,14 @@ lock. Every attempt carries a reference that Meta returns with its status update
 
 The Cloud API has no idempotency key. A send in doubt is retried once, and only when
 no status update arrived although the API was up to receive it.
+
+What goes out is decided when the draft moves to sending: inside the window its
+buttons if it has any, else its text; outside the window its template (a reminder),
+or nothing: it is held.
 """
 
 import asyncio
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -29,6 +34,7 @@ from app.db.repos.conversations import Claim
 from app.db.repos.heartbeats import Heartbeat
 from app.db.repos.outbound import WINDOW_CLOSED_CODE, Outbound
 from app.integrations.whatsapp_client import Accepted, Doubtful, NotSent, Rejected, SendOutcome
+from app.messaging.content import Button, Template
 from app.messaging.parse import OutboundRef
 
 logger = get_logger("messaging.outbound")
@@ -46,6 +52,28 @@ MAX_DOUBT = timedelta(hours=1)
 
 class Sender(Protocol):
     async def send_text(self, to: str, body: str, *, ref: str | None = None) -> SendOutcome: ...
+
+    async def send_buttons(
+        self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
+    ) -> SendOutcome: ...
+
+    async def send_template(
+        self, to: str, template: Template, *, ref: str | None = None
+    ) -> SendOutcome: ...
+
+
+def _send_call(
+    sender: Sender, to: str, row: Outbound, *, window_open: bool, ref: str
+) -> Awaitable[SendOutcome]:
+    """The call that sends ``row``: its template when the window is closed (``_start``
+    only lets that happen for a row that has one), its buttons if it has any, else text."""
+    content = row.content
+    if not window_open:
+        assert content.template is not None
+        return sender.send_template(to, content.template, ref=ref)
+    if content.buttons:
+        return sender.send_buttons(to, row.body, content.buttons, ref=ref)
+    return sender.send_text(to, row.body, ref=ref)
 
 
 @dataclass(frozen=True)
@@ -154,7 +182,7 @@ class Outbox:
         Raises:
             LockLost: another worker took over this user; nothing was sent.
         """
-        row = await self._start(outbound_id)
+        row, window_open = await self._start(outbound_id)
         if row is None or row.status != "sending":
             return row.status if row else "gone"
         assert self.phone is not None  # _start fails drafts for users without a phone
@@ -163,7 +191,8 @@ class Outbox:
         ref = OutboundRef(row.id, row.send_attempt, row.nonce).encode()
         # A send in flight is never abandoned: if this task is cancelled (the lock was
         # lost, or the worker is stopping), wait for Meta's answer and record it first.
-        call = asyncio.ensure_future(self.sender.send_text(self.phone, row.body, ref=ref))
+        sending = _send_call(self.sender, self.phone, row, window_open=window_open, ref=ref)
+        call = asyncio.ensure_future(sending)
         try:
             outcome = await asyncio.shield(call)
         except asyncio.CancelledError:
@@ -171,23 +200,30 @@ class Outbox:
             raise
         return await self._record(row, outcome)
 
-    async def _start(self, outbound_id: int) -> Outbound | None:
-        """Fenced: check the window and move the draft to sending."""
+    async def _start(self, outbound_id: int) -> tuple[Outbound | None, bool]:
+        """Fenced: check the window and move the draft to sending.
+
+        Returns the row and whether the window is open. With the window closed, a
+        draft that has a template is sent as that template; any other is held.
+        """
         async with conversations.fenced(self.pool, self.claim) as (conn, state):
+            window_open = state.last_user_message_at is not None and (
+                state.now - state.last_user_message_at < WINDOW
+            )
+            draft = await outbound.get(conn, outbound_id)
             if self.phone is None:
-                # Meta's send-by-user-ID is not used yet (Phase 4 looks at it).
+                # Meta's send-by-user-ID is not used yet.
                 await outbound.fail_draft(conn, outbound_id, {"not_sent": "user has no phone"})
                 logger.error("Outbound %s failed: the user has no phone number", outbound_id)
-            elif state.last_user_message_at is None or (
-                state.now - state.last_user_message_at >= WINDOW
-            ):
-                await outbound.hold(conn, outbound_id)
-                logger.warning("Outbound %s held: the 24-hour window is closed", outbound_id)
-            else:
-                return await outbound.start_sending(
+            elif window_open or (draft is not None and draft.content.template is not None):
+                started = await outbound.start_sending(
                     conn, outbound_id, grace_seconds=self.doubt_grace_seconds
                 )
-            return await outbound.get(conn, outbound_id)
+                return started, window_open
+            else:
+                await outbound.hold(conn, outbound_id)
+                logger.warning("Outbound %s held: the 24-hour window is closed", outbound_id)
+            return await outbound.get(conn, outbound_id), window_open
 
     async def _record(self, row: Outbound, outcome: SendOutcome) -> str:
         """Not fenced: the message is out or not, whoever holds the lock now."""

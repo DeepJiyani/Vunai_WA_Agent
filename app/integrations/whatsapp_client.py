@@ -2,6 +2,7 @@
 
 import sys
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,7 @@ from app.core.exceptions import (
     AuthenticationError,
 )
 from app.core.logging import get_logger
+from app.messaging.content import MAX_BODY, Button, Template
 
 logger = get_logger("integrations.whatsapp")
 
@@ -107,8 +109,64 @@ class WhatsAppClient:
             ref: Our reference for this attempt. Meta returns it with every status
                 update as ``biz_opaque_callback_data``.
         """
+        message = {"type": "text", "text": {"preview_url": False, "body": body}}
+        return await self._send(to, message, ref=ref, shown=body)
+
+    async def send_buttons(
+        self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
+    ) -> SendOutcome:
+        """Send a text with up to three reply buttons (only inside the 24-hour window).
+        A press comes back as an ``interactive`` message with the button's ID."""
+        message = {
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": body[:MAX_BODY]},
+                "action": {
+                    "buttons": [
+                        {"type": "reply", "reply": {"id": b.id, "title": b.title}} for b in buttons
+                    ]
+                },
+            },
+        }
+        titles = " | ".join(b.title for b in buttons)
+        return await self._send(to, message, ref=ref, shown=f"{body}  [{titles}]")
+
+    async def send_template(
+        self, to: str, template: Template, *, ref: str | None = None
+    ) -> SendOutcome:
+        """Send an approved template (the only kind allowed outside the window). A tap
+        on one of its quick replies comes back as a ``button`` message with the payload."""
+        components: list[dict[str, Any]] = []
+        if template.params:
+            parameters = [{"type": "text", "text": p} for p in template.params]
+            components.append({"type": "body", "parameters": parameters})
+        for index, payload in enumerate(template.quick_replies):
+            components.append(
+                {
+                    "type": "button",
+                    "sub_type": "quick_reply",
+                    "index": str(index),
+                    "parameters": [{"type": "payload", "payload": payload}],
+                }
+            )
+        message = {
+            "type": "template",
+            "template": {
+                "name": template.name,
+                "language": {"code": template.language},
+                "components": components,
+            },
+        }
+        shown = f"template {template.name}/{template.language}: {' | '.join(template.params)}"
+        return await self._send(to, message, ref=ref, shown=shown)
+
+    async def _send(
+        self, to: str, message: dict[str, Any], *, ref: str | None, shown: str
+    ) -> SendOutcome:
+        """Post one message; ``shown`` is what a dry run prints instead."""
         if self.settings.WHATSAPP_DRY_RUN:
-            _print_dry_run(to, body)
+            _print_dry_run(to, shown)
             return Accepted(f"dry:{ref or uuid.uuid4().hex}")
         if not self.settings.is_whatsapp_configured:
             return NotSent("WhatsApp is not configured")
@@ -117,8 +175,7 @@ class WhatsAppClient:
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
             "to": to,
-            "type": "text",
-            "text": {"preview_url": False, "body": body},
+            **message,
         }
         if ref:
             payload["biz_opaque_callback_data"] = ref

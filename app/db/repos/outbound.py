@@ -11,13 +11,14 @@ from typing import Any, Literal, cast
 import asyncpg
 
 from app.db.pool import Connection
+from app.messaging.content import Content
 
 WINDOW_CLOSED_CODE = 131047  # Meta: more than 24 hours since the user's last message
 
 Kind = Literal["reply", "fallback", "notice", "admin", "reminder"]
 _COLUMNS = (
     "id, user_id, kind, body, status, send_attempt, nonce, doubtful_retries, sending_at, "
-    "check_after"
+    "check_after, content"
 )
 
 
@@ -33,10 +34,12 @@ class Outbound:
     doubtful_retries: int
     sending_at: datetime | None
     check_after: datetime | None
+    content: Content = Content()  # buttons, and a template for a closed window
 
 
 def _outbound(row: asyncpg.Record) -> Outbound:
-    return Outbound(**dict(row))
+    values = dict(row)
+    return Outbound(**{**values, "content": Content.from_json(values["content"])})
 
 
 # How far along a status is; an update may only move a row to a higher rank.
@@ -90,16 +93,27 @@ async def apply_status(
 
 
 async def create_draft(
-    conn: Connection, *, user_id: int, kind: Kind, body: str, message_id: int | None = None
+    conn: Connection,
+    *,
+    user_id: int,
+    kind: Kind,
+    body: str,
+    message_id: int | None = None,
+    content: Content | None = None,
 ) -> int:
-    """Save a message to send. Nothing goes out until the draft is moved to sending."""
+    """Save a message to send. Nothing goes out until the draft is moved to sending.
+
+    ``body`` is the text; ``content`` may add buttons and a template for when the
+    window is closed.
+    """
     outbound_id = await conn.fetchval(
-        "INSERT INTO outbound_messages (user_id, message_id, kind, body) "
-        "VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO outbound_messages (user_id, message_id, kind, body, content) "
+        "VALUES ($1, $2, $3, $4, $5) RETURNING id",
         user_id,
         message_id,
         kind,
         body,
+        content.to_json() if content else None,
     )
     return cast(int, outbound_id)
 
