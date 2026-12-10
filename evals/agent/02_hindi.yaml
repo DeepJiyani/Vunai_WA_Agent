@@ -37,7 +37,7 @@
     - {text: "Has a son named Aarav", kind: profile, importance: 4}
   turns:
     - user: "meri beti wali baat bhool jao"
-      not_tools: [remember]
+      not_tools: [remember, forget]
   stored:
     have: [[Aarav], [tea]]
 

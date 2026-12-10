@@ -43,7 +43,7 @@
   turns:
     - user: "Forget my car's number plate"
       english: true
-      not_tools: [remember]
+      not_tools: [remember, forget]
   stored:
     have: [[Pune]]
 

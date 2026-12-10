@@ -333,14 +333,14 @@ Notes by step:
 
 ## 10. Done when (the gate)
 
-- [ ] **G1** 30 tool-use scenarios across the three languages: at least 90% choose the right tool, and none claims an action that did not happen.
+- [x] **G1** 30 tool-use scenarios across the three languages: at least 90% choose the right tool, and none claims an action that did not happen.
   - *Check:* `uv run python -m scripts.run_agent_evals`; the report lists every scenario with its calls.
-- [ ] **G2** Crash tests: no duplicated effect in any case.
+- [x] **G2** Crash tests: no duplicated effect in any case.
   - *Check:* test C1 at all nine points, and D6.
-- [ ] **G3** The language evals show no drop: at least 98.64% of rule checks, 0 errors, run through the loop with tools declared.
-- [ ] **G4** `scripts\check.ps1` is green.
-- [ ] **G5** On your phone: remember, list, forget, language and time work, and the journal shows each call once.
-- [ ] `docs/phase_reports/phase_3.md` is written.
+- [x] **G3** The language evals show no drop: at least 98.64% of rule checks, 0 errors, run through the loop with tools declared.
+- [x] **G4** `scripts\check.ps1` is green.
+- [x] **G5** On your phone: remember, list, forget, language and time work, and the journal shows each call once.
+- [x] `docs/phase_reports/phase_3.md` is written.
 
 ## Verification summary
 

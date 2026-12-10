@@ -36,7 +36,7 @@
     - {text: "Lives in Surat", kind: profile, importance: 4}
   turns:
     - user: "મારા કૂતરા વિશે જે કંઈ યાદ રાખ્યું હોય તે ભૂલી જા"
-      not_tools: [remember]
+      not_tools: [remember, forget]
   stored:
     have: [[Surat]]
 
