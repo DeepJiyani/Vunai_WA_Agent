@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import asyncpg
 import pytest
 
-from app.agent.firewall import NOTE, SKIPPED_WHY, Firewall
+from app.agent.firewall import NOTE, SKIPPED_WHY, Firewall, OutsideText
 from app.agent.registry import RunView, ToolContext, ToolOutput, ToolRefused
 from app.agent.tools.web import FetchArgs, FetchPage, SearchArgs, WebAccess, WebSearch
 from app.core.exceptions import GeminiIntegrationError
@@ -515,3 +515,20 @@ async def test_a_firewall_busy_three_times_is_refused_as_busy(
     error = await refused(rig.search_for("weather Surat"))
     assert error.code == "web_busy"
     assert len(rig.model.calls) == 3
+
+
+async def test_a_busy_firewall_model_falls_back_to_the_other(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    rig = await make_rig(db, worker_pool)
+    firewall = Firewall(
+        rig.model, LlmLimiter(worker_pool, {}), model="first", fallback_model="second"
+    )
+    rig.model.queue(GeminiIntegrationError("busy", status_code=503), WEATHER_ANSWER)
+    result = await firewall.read(
+        user_id=rig.user_id,
+        question="weather",
+        sources=[OutsideText(1, "https://w.example/", "Weather", "31 degrees and sunny")],
+    )
+    assert [c.options.model for c in rig.model.calls] == ["first", "second"]
+    assert result.readings

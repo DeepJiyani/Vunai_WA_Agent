@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     FIREWALL_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Reads outside content (Phase 5)"
     )
+    FIREWALL_FALLBACK_MODEL: str = Field(
+        default="gemini-3.5-flash-lite",
+        description="Reads outside content when FIREWALL_MODEL is overloaded",
+    )
     BROWSER_MODEL: str = Field(
         default="gemini-3.5-flash-lite", description="Browser sub-agent (Phase 8)"
     )

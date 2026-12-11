@@ -123,7 +123,12 @@ def web_access(
             max_bytes=settings.WEB_PAGE_MAX_BYTES,
             max_chars=settings.WEB_TEXT_MAX_CHARS,
         ),
-        firewall=Firewall(client, limiter, model=FAKE_MODEL if fake else settings.FIREWALL_MODEL),
+        firewall=Firewall(
+            client,
+            limiter,
+            model=FAKE_MODEL if fake else settings.FIREWALL_MODEL,
+            fallback_model=None if fake else settings.FIREWALL_FALLBACK_MODEL,
+        ),
         hash_key=settings.DATA_HASH_KEY,
         monthly_limit=settings.SEARCH_MONTHLY_LIMIT,
         user_daily_limit=settings.WEB_USER_DAILY_LIMIT,

@@ -75,7 +75,12 @@ async def run(args: argparse.Namespace, out_dir: Path) -> bool:
         limiter = EvalLimiter(pool, settings.LLM_LIMITS)
         async with throwaway_schema(settings.TEST_DATABASE_URL) as (schema_pool, schema):
             deps = turn_deps(settings, schema_pool, NoWhatsApp())
-            firewall = Firewall(deps.model, limiter, model=settings.FIREWALL_MODEL)
+            firewall = Firewall(
+                deps.model,
+                limiter,
+                model=settings.FIREWALL_MODEL,
+                fallback_model=settings.FIREWALL_FALLBACK_MODEL,
+            )
             web = WebAccess(
                 search=TavilySearch(
                     http, api_key=settings.TAVILY_API_KEY, base_url=settings.TAVILY_BASE_URL

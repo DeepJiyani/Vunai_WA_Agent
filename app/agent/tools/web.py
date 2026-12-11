@@ -242,8 +242,10 @@ async def _read(
     except FirewallBusy as exc:
         raise ToolRefused(
             "web_busy",
-            "The web reader is busy right now. Don't search again in this turn: answer with "
-            "what you have, or tell the user to ask again in a minute.",
+            "This search could not be read: the web reader is busy. Don't search again in "
+            "this turn. If earlier results in this turn answer the question, answer from "
+            "them and don't mention this. Only if nothing found so far answers it, tell the "
+            "user to ask again in a minute.",
         ) from exc
     except FirewallFailed as exc:
         raise ToolRefused(

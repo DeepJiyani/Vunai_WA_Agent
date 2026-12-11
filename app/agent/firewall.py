@@ -158,11 +158,19 @@ class Firewall:
     """Reads outside text with its own model calls, counted under ``firewall``."""
 
     def __init__(
-        self, client: BaseAIClient, limiter: LlmLimiter, *, model: str, wait_scale: float = 1.0
+        self,
+        client: BaseAIClient,
+        limiter: LlmLimiter,
+        *,
+        model: str,
+        fallback_model: str | None = None,
+        wait_scale: float = 1.0,
     ) -> None:
         self._client = client
         self._limiter = limiter
-        self._model = model
+        # The model, then another one when it is overloaded (seen on 11 December 2026:
+        # gemini-3.1-flash-lite answered 503 to every call while 3.5 answered).
+        self._models = tuple(dict.fromkeys(m for m in (model, fallback_model) if m))
         self._wait_scale = wait_scale  # tests wait 0 seconds
 
     async def read(
@@ -170,36 +178,39 @@ class Firewall:
     ) -> FirewallResult:
         """Facts and quotes for ``question`` from ``sources``.
 
+        Each round asks the model, then the fallback model if the first is busy; between
+        rounds it waits 2 and then 6 seconds.
+
         Raises:
-            FirewallBusy: the model was overloaded, also after two waits.
+            FirewallBusy: every model was overloaded in every round.
             FirewallFailed: the answer could not be used (any other failure of the call
                 raises as the model client does).
         """
         if not sources:
             return FirewallResult(readings=())
         client = LimitedClient(self._client, self._limiter, purpose="firewall", user_id=user_id)
-        for attempt, wait in enumerate((*BUSY_WAITS_S, None)):
-            try:
-                answer = await ask_json_value(
-                    client,
-                    model=self._model,
-                    instructions=FIREWALL_PROMPT,
-                    material=material(question, sources),
-                    schema=ANSWER_SCHEMA,
-                    max_tokens=MAX_ANSWER_TOKENS,
-                )
-            except UnusableAnswer as exc:
-                raise FirewallFailed(exc.reason) from exc
-            except IntegrationError as exc:
-                if exc.status_code < 500:
-                    raise
-                if wait is None:
-                    raise FirewallBusy(f"busy after {attempt + 1} tries") from exc
-                logger.warning("The firewall's model is busy; asking again in %.0f s", wait)
+        for wait in (*BUSY_WAITS_S, None):
+            for model in self._models:
+                try:
+                    answer = await ask_json_value(
+                        client,
+                        model=model,
+                        instructions=FIREWALL_PROMPT,
+                        material=material(question, sources),
+                        schema=ANSWER_SCHEMA,
+                        max_tokens=MAX_ANSWER_TOKENS,
+                    )
+                except UnusableAnswer as exc:
+                    raise FirewallFailed(exc.reason) from exc
+                except IntegrationError as exc:
+                    if exc.status_code < 500:
+                        raise
+                    logger.warning("The firewall's model %s is busy", model)
+                    continue
+                return checked(answer, sources)
+            if wait is not None:
                 await asyncio.sleep(self._wait_scale * wait)
-                continue
-            return checked(answer, sources)
-        raise AssertionError("unreachable")  # pragma: no cover
+        raise FirewallBusy("every model was busy")
 
 
 ANSWER_SCHEMA: dict[str, Any] = {

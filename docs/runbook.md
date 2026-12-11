@@ -188,7 +188,7 @@ It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `m
 
 ## 9. Web search (Phase 5)
 
-- **Key.** `TAVILY_API_KEY` in `.env`; without it the web tools are not offered. Limits: `SEARCH_MONTHLY_LIMIT` (900 a month, under Tavily's free 1,000), `WEB_USER_DAILY_LIMIT` (20 web calls per user a day).
+- **Key.** `TAVILY_API_KEY` in `.env`; without it the web tools are not offered. The firewall reads results with `FIREWALL_MODEL` and, when that model is overloaded, with `FIREWALL_FALLBACK_MODEL` (Phase 6). A reply makes at most 3 web calls. Limits: `SEARCH_MONTHLY_LIMIT` (900 a month, under Tavily's free 1,000), `WEB_USER_DAILY_LIMIT` (20 web calls per user a day).
 - **Searches this month:** `SELECT * FROM search_usage ORDER BY month DESC;` Compare with the usage page of the Tavily account.
 - **What a run read:** `SELECT r.id, r.read_outside, c.name, c.status, c.error_code FROM agent_runs r JOIN tool_calls c ON c.run_id = r.id ORDER BY r.id DESC LIMIT 20;` A WRITE refused with `outside_content_read` is the taint rule working.
 - **Web evals:** `uv run python -m scripts.run_web_evals --set injection` (stand-in web, gate G1) and `--set facts` (real Tavily, about 30 searches, gate G2). The facts report is judged into `judged.json` next to it.
