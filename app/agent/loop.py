@@ -119,6 +119,7 @@ class Proposal:
 
     tool: str
     args: dict[str, Any]
+    note: str | None = None  # a line by code under the summary
 
 
 @dataclass(frozen=True)
@@ -388,8 +389,27 @@ class AgentLoop:
             for c in step.calls:
                 if c.outcome is not None and c.outcome.error_code == policy.WAITING_FOR_APPROVAL:
                     key = json.dumps([c.call.name, c.call.args], sort_keys=True, ensure_ascii=False)
-                    found.setdefault(key, Proposal(c.call.name, dict(c.call.args)))
+                    if key not in found:
+                        found[key] = Proposal(c.call.name, dict(c.call.args), self._note(c))
         return tuple(found.values())
+
+    def _note(self, c: JournalCall) -> str | None:
+        tool = self._registry.get(c.call.name)
+        if tool is None:
+            return None
+        known = "\n".join(
+            [self._scope.user_text, self._scope.earlier_text, self._known_text, *self._senders()]
+        )
+        return tool.approval_note(Registry.parse(tool, c.call.args), known)
+
+    def _senders(self) -> list[str]:
+        """The senders of the emails the run read, as code read them from the headers."""
+        found: list[str] = []
+        for outcome in self._web_outcomes():
+            output = outcome.for_model.get("output", {})
+            senders = output.get("senders", []) if isinstance(output, dict) else []
+            found += [s for s in senders if isinstance(s, str)]
+        return found
 
     # -- the number check ----------------------------------------------------------------
 

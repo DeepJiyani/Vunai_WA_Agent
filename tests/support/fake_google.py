@@ -12,6 +12,8 @@ import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.parser import BytesParser
+from email.policy import default
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -73,9 +75,66 @@ class FakeGoogle:
             return self.gmail(request, path.removeprefix("/gmail/v1/users/me"))
         return httpx.Response(404, json={"error": {"code": 404}})
 
+    # --- Gmail ---
+
+    def add_email(
+        self, sender: str, subject: str, body: str, *, html: bool = False,
+        date: str = "Thu, 10 Dec 2026 09:30:00 +0530",
+    ) -> str:  # fmt: skip
+        """An email in the inbox; ``sender`` as in a From line."""
+        mime = "text/html" if html else "text/plain"
+        email_id = secrets.token_hex(8)
+        headers = {"From": sender, "To": self.address, "Subject": subject, "Date": date}
+        headers["Message-ID"] = f"<{email_id}@mail.example>"
+        self.emails.append(_api_message(email_id, headers, mime, body))
+        return email_id
+
     def gmail(self, request: httpx.Request, path: str) -> httpx.Response:
-        """Gmail (filled in by the Gmail build step)."""
+        if path == "/messages" and request.method == "GET":
+            params = request.url.params
+            found = self._search(params.get("q", ""))[: int(params.get("maxResults", "100"))]
+            return httpx.Response(200, json={"messages": [{"id": m["id"]} for m in found]})
+        if path.startswith("/messages/") and request.method == "GET":
+            wanted = path.removeprefix("/messages/")
+            for message in [*self.emails, *self.sent, *self.drafts]:
+                if message["id"] == wanted:
+                    return httpx.Response(200, json=message)
+            return httpx.Response(404, json={"error": {"code": 404}})
+        if path in ("/drafts", "/messages/send") and request.method == "POST":
+            body = json_of(request)
+            raw = (body.get("message") or body)["raw"]
+            message = from_raw(secrets.token_hex(8), raw)
+            (self.drafts if path == "/drafts" else self.sent).append(message)
+            return httpx.Response(200, json={"id": message["id"], "message": {"id": message["id"]}})
         return httpx.Response(404, json={"error": {"code": 404}})
+
+    def _search(self, query: str) -> list[dict[str, Any]]:
+        """Enough of Gmail's search for the tests: rfc822msgid, in:, from: and words."""
+        pool = self.emails
+        terms: list[str] = []
+        msgid = None
+        for term in query.split():
+            if term.startswith("in:"):
+                pool = {"sent": self.sent, "drafts": self.drafts}.get(term[3:], self.emails)
+            elif term.startswith("rfc822msgid:"):
+                msgid = term.removeprefix("rfc822msgid:")
+            elif term.startswith("from:"):
+                terms.append(term)
+            elif term not in ("is:unread", "newer_than:7d") and not term.startswith("newer"):
+                terms.append(term.lower())
+        found = []
+        for message in reversed(pool):
+            headers = {h["name"].lower(): h["value"] for h in message["payload"]["headers"]}
+            if msgid is not None and headers.get("message-id") != msgid:
+                continue
+            text = f"{headers.get('subject', '')} {_text_of(message)}".lower()
+            if all(
+                t.removeprefix("from:") in headers.get("from", "").lower()
+                if t.startswith("from:") else t in text
+                for t in terms
+            ):  # fmt: skip
+                found.append(message)
+        return found
 
     # --- Calendar ---
 
@@ -176,3 +235,29 @@ def json_of(request: httpx.Request) -> dict[str, Any]:
 
 def _when(text: str) -> datetime:
     return datetime.fromisoformat(text)
+
+
+def _api_message(email_id: str, headers: dict[str, str], mime: str, body: str) -> dict[str, Any]:
+    data = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
+    return {
+        "id": email_id,
+        "threadId": f"t-{email_id}",
+        "payload": {
+            "mimeType": "multipart/alternative",
+            "headers": [{"name": k, "value": v} for k, v in headers.items()],
+            "parts": [{"mimeType": mime, "body": {"data": data}}],
+        },
+    }
+
+
+def from_raw(email_id: str, raw: str) -> dict[str, Any]:
+    parsed = BytesParser(policy=default).parsebytes(base64.urlsafe_b64decode(raw + "==="))
+    headers = {k: str(v) for k, v in parsed.items()}
+    part = parsed.get_body(preferencelist=("plain",))
+    body = part.get_content() if part is not None else ""
+    return _api_message(email_id, headers, "text/plain", body.rstrip("\n"))
+
+
+def _text_of(message: dict[str, Any]) -> str:
+    data = message["payload"]["parts"][0]["body"]["data"]
+    return base64.urlsafe_b64decode(data + "===").decode()

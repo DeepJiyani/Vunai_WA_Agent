@@ -24,6 +24,7 @@ from app.agent.firewall import Firewall
 from app.agent.loop import Limits
 from app.agent.tools import default_registry
 from app.agent.tools.calendar import CalendarAccess
+from app.agent.tools.gmail import MailAccess
 from app.agent.tools.web import WebAccess
 from app.bot.prompt_loader import load_prompt
 from app.core import crash_points
@@ -84,6 +85,12 @@ def turn_deps(
         if vault is not None and http is not None and settings.GOOGLE_CLIENT_ID
         else None
     )
+    firewall = Firewall(
+        client,
+        limiter,
+        model=FAKE_MODEL if fake else settings.FIREWALL_MODEL,
+        fallback_model=None if fake else settings.FIREWALL_FALLBACK_MODEL,
+    )
     embedder = Embedder(
         client=client,
         limiter=limiter,
@@ -105,8 +112,9 @@ def turn_deps(
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
         registry=default_registry(
             embedder,
-            web_access(settings, http, client, limiter, fake),
+            web_access(settings, http, firewall),
             calendar=CalendarAccess(google, settings.UNDO_MINUTES) if google else None,
+            mail=MailAccess(google, firewall) if google else None,
         ),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
@@ -119,11 +127,7 @@ def turn_deps(
 
 
 def web_access(
-    settings: Settings,
-    http: httpx.AsyncClient | None,
-    client: BaseAIClient,
-    limiter: LlmLimiter,
-    fake: bool,
+    settings: Settings, http: httpx.AsyncClient | None, firewall: Firewall
 ) -> WebAccess | None:
     """The web tools' shared parts; None (no web tools) without a search key."""
     if not settings.TAVILY_API_KEY or http is None:
@@ -138,12 +142,7 @@ def web_access(
             max_bytes=settings.WEB_PAGE_MAX_BYTES,
             max_chars=settings.WEB_TEXT_MAX_CHARS,
         ),
-        firewall=Firewall(
-            client,
-            limiter,
-            model=FAKE_MODEL if fake else settings.FIREWALL_MODEL,
-            fallback_model=None if fake else settings.FIREWALL_FALLBACK_MODEL,
-        ),
+        firewall=firewall,
         hash_key=settings.DATA_HASH_KEY,
         monthly_limit=settings.SEARCH_MONTHLY_LIMIT,
         user_daily_limit=settings.WEB_USER_DAILY_LIMIT,

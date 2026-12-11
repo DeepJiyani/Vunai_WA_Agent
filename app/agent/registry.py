@@ -164,6 +164,12 @@ class Tool(ABC, Generic[Args]):
         shown = ", ".join(f"{k}: {v}" for k, v in args.model_dump(exclude_none=True).items())
         return f"{self.name} ({shown})"[:600]
 
+    def approval_note(self, args: Args, known: str) -> str | None:
+        """A line code adds under the summary of an approval (Phase 7: a recipient the
+        user never gave). ``known`` is what the user wrote, their facts and the senders
+        of emails read in the run. By default none."""
+        return None
+
     async def run(self, ctx: ToolContext, args: Args) -> ToolOutput:
         raise NotImplementedError(f"{self.name} has no run")
 

@@ -189,15 +189,15 @@ async def _approvals(
     drafts: list[int] = []
     now = cast(datetime, await conn.fetchval("SELECT now()"))
     for approval in stored:
-        body, content = approval_flow.message(approval, language)
-        draft = await outbound.create_draft(
-            conn, user_id=user_id, kind="notice", body=body, content=content
-        )
-        await approvals.set_outbound(conn, approval.id, draft)
+        for body, content in approval_flow.messages(approval, language):
+            draft = await outbound.create_draft(
+                conn, user_id=user_id, kind="notice", body=body, content=content
+            )
+            drafts.append(draft)
+        await approvals.set_outbound(conn, approval.id, draft)  # the one with the buttons
         await approval_flow.schedule_expiry(
             conn, approval, now + approval_flow.NO_STATUS_GRACE + approval_flow.TTL
         )
-        drafts.append(draft)
     return drafts
 
 

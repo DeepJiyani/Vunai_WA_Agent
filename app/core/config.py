@@ -202,7 +202,6 @@ class Settings(BaseSettings):
     LINKS_PER_DAY: int = Field(default=5, ge=1, le=50)
     CONFIRM_TTL_MINUTES: int = Field(default=30, ge=5, le=1440)
     UNDO_MINUTES: int = Field(default=30, ge=1, le=1440)
-    GMAIL_SEND_BODY_MAX: int = Field(default=2000, ge=200, le=3000)
     LOG_DIR: str = Field(default="", description="Also write rotating log files here")
 
     # Meta WhatsApp Business Cloud API Configuration

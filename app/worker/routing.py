@@ -17,12 +17,13 @@ one fenced transaction.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.agent import approvals as approval_flow
 from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos import approvals, conversations, events, messages, outbound, tasks
+from app.db.repos.approvals import Approval
 from app.db.repos.conversations import Claim
 from app.db.repos.events import Event
 from app.db.repos.messages import Inbound
@@ -89,6 +90,11 @@ async def handle(
     by_message = {m.id: m for m in inbound}
     handled: set[int] = set()
     for event in batch:
+        if event.kind == approval_flow.CHECK_EVENT:
+            handled.add(event.id)
+            for draft in await _check(deps, claim, user, event):
+                await outbox.send(draft)
+            continue
         message = by_message.get(event.message_id) if event.message_id else None
         if message is None:
             continue
@@ -211,6 +217,21 @@ async def _answer(conn: Connection, user: User, route: Route) -> str | None:
     return None  # the task's own run answers
 
 
+async def _check(deps: "TurnDeps", claim: Claim, user: User, event: Event) -> list[int]:
+    """An approved call whose worker died while it ran: what became of it, said once."""
+    language = language_for(user.language, "")
+    async with conversations.fenced(deps.pool, claim) as (conn, _):
+        await events.mark_processed(conn, user.id, [event.id])
+        approval_id = int((event.payload or {}).get("approval_id", 0))
+        approval = await approvals.get(conn, approval_id, user_id=user.id)
+    if approval is None or approval.status != "running":
+        return []
+    reply, result = await approval_flow.after_crash(
+        deps.pool, deps.registry, approval, deps.now(), user.timezone, language
+    )
+    return await _record(deps, claim, user, approval, reply, result)
+
+
 async def _run_approved(
     deps: "TurnDeps",
     claim: Claim,
@@ -225,8 +246,23 @@ async def _run_approved(
     reply, result = await approval_flow.run_outside(
         deps.pool, deps.registry, approval, deps.now(), user.timezone, language
     )
+    return await _record(deps, claim, user, approval, reply, result)
+
+
+async def _record(
+    deps: "TurnDeps",
+    claim: Claim,
+    user: User,
+    approval: Approval,
+    reply: str,
+    result: dict[str, Any],
+) -> list[int]:
+    """How an approved call ended, and the answer that says so."""
     status = "done" if "output" in result else "failed"
     async with conversations.fenced(deps.pool, claim) as (conn, _):
+        current = await approvals.get(conn, approval.id, user_id=user.id, lock=True)
+        if current is None or current.status != "running":
+            return []
         await approvals.decide(conn, approval.id, status, result=result)
         if approval.task_id is not None:
             await ops.wake(

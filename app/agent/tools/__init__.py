@@ -3,6 +3,7 @@
 from app.agent.registry import Registry
 from app.agent.tools.calendar import CalendarAccess, calendar_tools
 from app.agent.tools.clock import CurrentTime
+from app.agent.tools.gmail import MailAccess, gmail_tools
 from app.agent.tools.language import SetLanguage
 from app.agent.tools.memory import Forget, ListKnown, RecallMemory, Remember
 from app.agent.tools.reminders import (
@@ -25,9 +26,11 @@ def default_registry(
     embedder: Embedder,
     web: WebAccess | None = None,
     calendar: CalendarAccess | None = None,
+    mail: MailAccess | None = None,
 ) -> Registry:
     """The tools users get; the web tools only with `web` (a search key is set), the
-    Calendar tools only with `calendar` (a Google client and a vault key are set)."""
+    Calendar and Gmail tools only with `calendar` and `mail` (a Google client and a
+    vault key are set)."""
     return Registry(
         [
             Remember(),
@@ -44,5 +47,6 @@ def default_registry(
             *task_tools(),
             *(web_tools(web) if web is not None else []),
             *(calendar_tools(calendar) if calendar is not None else []),
+            *(gmail_tools(mail) if mail is not None else []),
         ]
     )

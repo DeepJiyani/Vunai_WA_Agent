@@ -5,6 +5,7 @@ import functools
 
 import asyncpg
 
+from app.agent import approvals as approval_flow
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
@@ -137,5 +138,6 @@ def handlers(
         task_ops.WAKE_JOB: task_wake_job,
         task_ops.EXPIRE_JOB: task_expire_job,
         task_ops.APPROVAL_EXPIRE_JOB: approval_expire_job,
+        approval_flow.CHECK_JOB: approval_flow.check_job,
         vault_confirm.EXPIRE_JOB: vault_confirm.expire_job,
     }
