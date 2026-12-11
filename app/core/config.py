@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_TOKEN_BUDGET: int = Field(
-        default=10500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+        default=12500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
     )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
@@ -139,6 +139,12 @@ class Settings(BaseSettings):
         default="",
         description="The approved template that asks whether to go on (reminder_check_v1); "
         "empty: not approved yet, and a silent repeat stops without asking",
+    )
+    UPDATE_TEMPLATE: str = Field(
+        default="",
+        description="The approved Utility template that tells a user a task result waits "
+        "outside the 24-hour window (update_v2); empty: the result waits for their next "
+        "message without a notice",
     )
     AGENT_DAILY_CALLS_PER_USER: int | None = Field(
         default=None, gt=0, description="Model calls a user may cause a day; unset = no cap"

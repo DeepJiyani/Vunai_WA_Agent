@@ -17,7 +17,7 @@ from app.integrations.base import (
 from app.integrations.fake_client import FAKE_MODEL, FakeAnswer, FakeCall, FakeClient, fake_result
 from app.integrations.whatsapp_client import Accepted, SendOutcome
 from app.memory import extractor, summarizer
-from app.messaging.content import Button, Template
+from app.messaging.content import Button, ListMenu, Template
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class SentText:
     ref: str | None
     buttons: tuple[Button, ...] = ()
     template: Template | None = None
+    menu: ListMenu | None = None
 
 
 @dataclass
@@ -54,6 +55,11 @@ class FakeSender:
         self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
     ) -> SendOutcome:
         return await self._send(SentText(to, body, ref, buttons=tuple(buttons)))
+
+    async def send_list(
+        self, to: str, body: str, menu: ListMenu, *, ref: str | None = None
+    ) -> SendOutcome:
+        return await self._send(SentText(to, body, ref, menu=menu))
 
     async def send_template(
         self, to: str, template: Template, *, ref: str | None = None

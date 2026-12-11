@@ -66,6 +66,9 @@ class Remember(Tool[RememberArgs]):
     def redact(self, args: RememberArgs) -> dict[str, Any]:
         return {"kind": args.kind, "importance": args.importance, "chars": len(args.text)}
 
+    def summary(self, args: RememberArgs, timezone: str) -> str:
+        return f"Remember: {' '.join(args.text.split())}"
+
     async def apply(self, conn: Connection, ctx: ToolContext, args: RememberArgs) -> ToolOutput:
         text = " ".join(args.text.split())
         if has_long_number(text):
@@ -125,6 +128,9 @@ class Forget(Tool[ForgetArgs]):
 
     def redact(self, args: ForgetArgs) -> dict[str, Any]:
         return {"ids": args.ids}
+
+    def summary(self, args: ForgetArgs, timezone: str) -> str:
+        return f"Forget fact(s) {', '.join(str(i) for i in args.ids)}"
 
     async def apply(self, conn: Connection, ctx: ToolContext, args: ForgetArgs) -> ToolOutput:
         ids = list(dict.fromkeys(args.ids))

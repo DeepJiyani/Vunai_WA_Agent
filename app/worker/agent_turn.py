@@ -7,7 +7,7 @@ still fit and no tool runs twice. The run is closed in the transaction that save
 reply as a draft (``close_open_run``).
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from app.agent.db_journal import DbJournal, done_outcomes
 from app.agent.digest import build_digest, with_report
-from app.agent.loop import AgentLoop
+from app.agent.loop import AgentLoop, Proposal
 from app.agent.registry import ToolScope
 from app.agent.tools import CHANGE_FACTS
 from app.bot import context
@@ -38,6 +38,7 @@ from app.integrations.throttle import DailyQuotaExhausted
 from app.memory import retrieval
 from app.messaging import commands, fallbacks
 from app.messaging.fallbacks import FallbackKey
+from app.tasks.prompt import open_tasks_note
 from app.worker import model_call
 
 if TYPE_CHECKING:
@@ -75,6 +76,8 @@ class Answer:
     history_overflowed: bool = False  # older turns did not fit: fold them after the send
     run_end: RunEnd | None = None  # None: the run failed; its digest comes from the journal
     facts_changed: bool = False  # embed the user's new facts after the send
+    proposals: tuple[Proposal, ...] = ()  # calls frozen for the user's approval (Phase 6)
+    done_tools: tuple[str, ...] = ()  # the tools that ran, in order
 
 
 @dataclass(frozen=True)
@@ -124,12 +127,18 @@ async def model_reply(
     session: Session | None,
     command_note: str | None,
     event_ids: list[int],
+    *,
+    task_id: int | None = None,
+    build: Callable[[], Awaitable[FrozenPrompt]] | None = None,
 ) -> Answer | RetryLater:
     """The model's reply, a fixed text if it cannot give one, or "try again later".
 
     The first turn on a message tries each model call up to three times within
     seconds. A later turn, which only runs because the model was overloaded or the
     worker stopped, tries once.
+
+    A run that a task woke for (``task_id``) has no user message: ``build`` makes its
+    prompt.
 
     Raises:
         LockLost: another worker took over; the run stays as it was.
@@ -138,9 +147,13 @@ async def model_reply(
         run = await agent_runs.open_for(conn, user.id)
     if run is not None and run.turns and run.prompt is not None:
         prompt = FrozenPrompt.from_json(run.prompt)
+        task_id = run.task_id
         logger.info("User %s: carrying on with agent run %s", user.id, run.id)
     else:  # a new run; one that never asked for a tool starts again with what waits now
-        prompt = await _build_prompt(deps, user, chat, typed, session, command_note)
+        if build is not None:
+            prompt = await build()
+        else:
+            prompt = await _build_prompt(deps, user, chat, typed, session, command_note)
         async with conversations.fenced(deps.pool, claim) as (conn, _):
             if run is not None:
                 await agent_runs.drop_if_empty(conn, run.id)
@@ -150,6 +163,7 @@ async def model_reply(
                 session_id=session.id if session else None,
                 event_ids=event_ids,
                 prompt=prompt.to_json(),
+                task_id=task_id,
             )
         crash_points.reached("after_run_open")
 
@@ -186,10 +200,12 @@ async def model_reply(
             user_text=typed,
             private_text="\n".join(filter(None, [prompt.memory, user.phone])),
             earlier_text="\n".join(m.content for m in prompt.history[-6:] if m.role == "user"),
+            task_id=task_id,
         ),
         language=language,
         limits=deps.agent_limits,
         known_text=prompt.known_text(),
+        approvals=True,
     )
     try:
         result = await loop.run()
@@ -213,6 +229,8 @@ async def model_reply(
         history_overflowed=prompt.history_overflowed,
         run_end=RunEnd(result.status, result.digest, result.read_outside),
         facts_changed=bool(CHANGE_FACTS.intersection(result.done_tools)),
+        proposals=result.proposals,
+        done_tools=result.done_tools,
     )
 
 
@@ -234,6 +252,7 @@ async def _build_prompt(
         actions: list[str] = []
         if session is not None:
             actions = await agent_runs.recent_digests(conn, session.id, limit=context.RECENT_RUNS)
+        open_tasks = await open_tasks_note(conn, user.id)
     recalled = await retrieval.recall(deps.pool, deps.embedder, user.id, typed)
     now = deps.now()
     remembered = context.MemoryView(
@@ -260,6 +279,7 @@ async def _build_prompt(
             context.quoted_note(quoted) if quoted else None,
             command_note,
             commands.privacy_hint(typed),
+            open_tasks,
         ],
     )
     return FrozenPrompt(
@@ -268,6 +288,40 @@ async def _build_prompt(
         memory=built.memory_block,
         turn_hint=notes,
         history_overflowed=bool(built.left_out_ids),
+    )
+
+
+async def build_wake_prompt(
+    deps: "TurnDeps", user: User, session: Session | None, wake: str, recall_text: str
+) -> FrozenPrompt:
+    """The prompt of a run a task woke for: the recent history, then the wake note in
+    the place of a user message."""
+    async with deps.pool.acquire() as conn:
+        rows = await messages.open_history(conn, user.id)
+        previous = await sessions.latest_summarised(conn, user.id)
+        actions: list[str] = []
+        if session is not None:
+            actions = await agent_runs.recent_digests(conn, session.id, limit=context.RECENT_RUNS)
+        open_tasks = await open_tasks_note(conn, user.id)
+    recalled = await retrieval.recall(deps.pool, deps.embedder, user.id, recall_text)
+    now = deps.now()
+    remembered = context.MemoryView(
+        profile=recalled.profile,
+        memories=recalled.memories,
+        previous_summary=previous.summary if previous else None,
+        previous_ended_at=previous.last_message_at if previous else None,
+        rolling_summary=session.rolling_summary if session else None,
+        recent_actions=actions,
+    )
+    built = context.build_context(
+        rows, set(), remembered, deps.bundle, budget=deps.context_token_budget, now=now
+    )
+    return FrozenPrompt(
+        now=now,
+        history=[*built.history, ChatMessage("user", wake)],
+        memory=built.memory_block,
+        turn_hint=open_tasks or "",
+        history_overflowed=False,
     )
 
 

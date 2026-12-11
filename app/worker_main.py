@@ -99,6 +99,7 @@ def turn_deps(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,
         ),
+        update_template=settings.UPDATE_TEMPLATE,
     )
 
 

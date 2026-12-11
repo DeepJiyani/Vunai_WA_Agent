@@ -1,5 +1,6 @@
-"""Privacy commands that code handles, never the model: STOP, START, "delete my data"
-and the YES that confirms a deletion.
+"""Commands that code handles, never the model: STOP, START, "delete my data", the YES
+that confirms a deletion, and STOP ALL (Phase 6), which stops every task and leaves the
+bot and the reminders running.
 
 A command counts only when it is the whole message, after removing capitals, extra
 spaces and end punctuation. "Can you delete my data from my phone?" is ordinary chat.
@@ -9,7 +10,7 @@ import re
 import unicodedata
 from typing import Literal
 
-Command = Literal["stop", "start", "delete", "yes"]
+Command = Literal["stop", "start", "delete", "yes", "stop_all"]
 
 PHRASES: dict[Command, frozenset[str]] = {
     "stop": frozenset({"stop", "stop karo", "bandh karo", "band karo", "બંધ કરો", "बंद करो"}),
@@ -25,6 +26,18 @@ PHRASES: dict[Command, frozenset[str]] = {
         }
     ),
     "yes": frozenset({"yes", "haa", "ha", "haan", "હા", "हाँ", "हां"}),
+    "stop_all": frozenset(
+        {
+            "stop all",
+            "stop all tasks",
+            "badhu bandh karo",
+            "badhu band karo",
+            "sab band karo",
+            "sab bandh karo",
+            "બધું બંધ કરો",
+            "सब बंद करो",
+        }
+    ),
 }
 END_PUNCTUATION = ".!?।,;:…"
 

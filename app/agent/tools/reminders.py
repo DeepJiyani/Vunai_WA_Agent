@@ -115,17 +115,30 @@ class SetReminder(Tool[SetArgs]):
             "chars": len(args.text),
         }
 
+    def summary(self, args: SetArgs, timezone: str) -> str:
+        try:
+            first_local = parse_local(args.at)
+            when = f"{first_local:%A} {first_local.day} {first_local:%B %Y}, {first_local:%H:%M}"
+            repeat = describe_repeat(
+                _rule(args.repeat, args.every, args.days, first_local), first_local
+            )
+        except ToolRefused:
+            when, repeat = args.at, args.repeat
+        return f"Set a reminder: {' '.join(args.text.split())}, {when} ({repeat})"
+
     async def apply(self, conn: Connection, ctx: ToolContext, args: SetArgs) -> ToolOutput:
         try:
             first_local = parse_local(args.at)
             # The time may have been said just before ("search ... and remind me at 8 AM",
             # then "yes, set it"): the user's own earlier messages count as heard.
-            problem = unclear(
-                args.heard,
-                f"{ctx.earlier_text}\n{ctx.user_text}",
-                local_date=first_local.date(),
-                today=ctx.now.date(),
-            )
+            problem = None
+            if not ctx.approved:  # the user approved this exact time: no words to check
+                problem = unclear(
+                    args.heard,
+                    f"{ctx.earlier_text}\n{ctx.user_text}",
+                    local_date=first_local.date(),
+                    today=ctx.now.date(),
+                )
             if problem is not None:
                 raise ToolRefused(problem.code, problem.detail)
             first = check_first(first_local, ctx.timezone, ctx.now)
@@ -207,6 +220,14 @@ class UpdateReminder(Tool[UpdateArgs]):
     def redact(self, args: UpdateArgs) -> dict[str, Any]:
         return {"id": args.id, "at": args.at, "repeat": args.repeat}
 
+    def summary(self, args: UpdateArgs, timezone: str) -> str:
+        changes = [
+            f"{name}: {value}"
+            for name, value in (("text", args.text), ("time", args.at), ("repeat", args.repeat))
+            if value is not None
+        ]
+        return f"Change reminder {args.id}" + (f" ({', '.join(changes)})" if changes else "")
+
     async def apply(self, conn: Connection, ctx: ToolContext, args: UpdateArgs) -> ToolOutput:
         old = await reminders.get(conn, args.id, user_id=ctx.user_id, lock=True)
         if old is None or old.status == "cancelled":
@@ -271,6 +292,9 @@ class CancelReminder(Tool[CancelArgs]):
     def redact(self, args: CancelArgs) -> dict[str, Any]:
         return {"ids": args.ids}
 
+    def summary(self, args: CancelArgs, timezone: str) -> str:
+        return f"Cancel reminder(s) {', '.join(str(i) for i in args.ids)}"
+
     async def apply(self, conn: Connection, ctx: ToolContext, args: CancelArgs) -> ToolOutput:
         ids = list(dict.fromkeys(args.ids))
         before = [
@@ -317,6 +341,9 @@ class SnoozeReminder(Tool[SnoozeArgs]):
 
     def redact(self, args: SnoozeArgs) -> dict[str, Any]:
         return {"id": args.id, "minutes": args.minutes}
+
+    def summary(self, args: SnoozeArgs, timezone: str) -> str:
+        return f"Remind again about reminder {args.id} in {args.minutes} minutes"
 
     async def apply(self, conn: Connection, ctx: ToolContext, args: SnoozeArgs) -> ToolOutput:
         reminder = await reminders.get(conn, args.id, user_id=ctx.user_id, lock=True)

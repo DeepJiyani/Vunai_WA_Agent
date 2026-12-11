@@ -62,6 +62,12 @@ async def insert_inbound(
     )
 
 
+async def exists(conn: Connection, wa_message_id: str) -> bool:
+    """Whether this WhatsApp message was saved before."""
+    found = await conn.fetchval("SELECT 1 FROM messages WHERE wa_message_id = $1", wa_message_id)
+    return found is not None
+
+
 async def insert_reply(
     conn: Connection,
     *,

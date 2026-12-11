@@ -14,7 +14,7 @@ from app.core.exceptions import (
     AuthenticationError,
 )
 from app.core.logging import get_logger
-from app.messaging.content import MAX_BODY, Button, Template
+from app.messaging.content import MAX_BODY, Button, ListMenu, Template
 
 logger = get_logger("integrations.whatsapp")
 
@@ -131,6 +131,35 @@ class WhatsAppClient:
         }
         titles = " | ".join(b.title for b in buttons)
         return await self._send(to, message, ref=ref, shown=f"{body}  [{titles}]")
+
+    async def send_list(
+        self, to: str, body: str, menu: ListMenu, *, ref: str | None = None
+    ) -> SendOutcome:
+        """Send a text with a list of up to ten choices (only inside the 24-hour window).
+        A choice comes back as an ``interactive`` message with the row's ID."""
+        message = {
+            "type": "interactive",
+            "interactive": {
+                "type": "list",
+                "body": {"text": body[:MAX_BODY]},
+                "action": {
+                    "button": menu.button,
+                    "sections": [
+                        {
+                            "title": menu.button,
+                            "rows": [
+                                {"id": r.id, "title": r.title, "description": r.description}
+                                if r.description
+                                else {"id": r.id, "title": r.title}
+                                for r in menu.rows
+                            ],
+                        }
+                    ],
+                },
+            },
+        }
+        titles = " | ".join(r.title for r in menu.rows)
+        return await self._send(to, message, ref=ref, shown=f"{body}  [{menu.button}: {titles}]")
 
     async def send_template(
         self, to: str, template: Template, *, ref: str | None = None

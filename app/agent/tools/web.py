@@ -87,8 +87,8 @@ class WebSearch(Tool[SearchArgs]):
     description = (
         "Search the web for current facts that change over time: weather, prices, news, "
         "scores, results, opening hours, schedules, recent events. Returns facts read from "
-        "up to 5 sources, each with its address. After using it you cannot change anything "
-        "(save, forget, set or cancel reminders) in the same turn."
+        "up to 5 sources, each with its address. After using it, a change in the same turn "
+        "(save, forget, set or cancel reminders) waits for the user's approval."
     )
     args = SearchArgs
     risk = "READ"

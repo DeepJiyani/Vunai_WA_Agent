@@ -39,6 +39,9 @@ class SetLanguage(Tool[LanguageArgs]):
     def redact(self, args: LanguageArgs) -> dict[str, Any]:
         return {"language": args.language}
 
+    def summary(self, args: LanguageArgs, timezone: str) -> str:
+        return f"Reply in {ENGLISH_NAMES[args.language]} from now on"
+
     async def apply(self, conn: Connection, ctx: ToolContext, args: LanguageArgs) -> ToolOutput:
         language: Language = args.language
         await users.set_language(conn, ctx.user_id, language)

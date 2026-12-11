@@ -310,3 +310,15 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 - **Automatic:** `scripts\check.ps1` (G3).
 - **With the real model:** `scripts.run_task_evals` (G1), `scripts.run_agent_evals` and `scripts.run_evals` (G4).
 - **Live:** G2 through `chat.vunarc.com`; read `SELECT t.id, t.goal, t.status, count(r.id) runs FROM tasks t LEFT JOIN agent_runs r ON r.task_id = t.id GROUP BY t.id` and `SELECT id, tool, status, summary FROM approvals ORDER BY id DESC`.
+
+## 11. Changes during the build
+
+| | Change | Why |
+|---|---|---|
+| D11 | The chat budget goes from 10,500 to 12,500 input tokens (waiting for your approval) | The ten task tools add 1,583 tokens to every call (3,836 for all 23 declarations, Gemini's counter); without it the recent messages would get about 1,000 tokens |
+| D12 | User messages are answered before task runs, not after | A user waiting for an answer should not wait behind a background task; a task event waits for a turn with no message |
+| D13 | Reminder presses stay in `reminder_turn.py`; the new router comes after it | They already work and are tested; moving them gave nothing |
+| D14 | A code (OTP) is replaced by `[otp]` when the message is saved, not later in the turn | The code is never written to the chat history, not even for a moment |
+| D15 | Approvals gain the status `running`, and the approvals row is the journal of an approved call | An approved outside call that crashes halfway is visible and is never run twice; one older than an hour is marked failed |
+| D16 | Questions expire with their task (2 days for an answer, then the task's own expiry) instead of separate `input_expire` jobs | One timer less per question; the task's expiry already closes its questions |
+| D17 | A tool `answer_question` lets the agent record that a typed message answered a waiting question | Buttons and quotes are routed by code; a typed answer is the agent's call, and it must be journaled |

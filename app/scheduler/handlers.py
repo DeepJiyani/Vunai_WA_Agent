@@ -1,4 +1,5 @@
-"""Job handlers: daily housekeeping, and the occurrences of reminders."""
+"""Job handlers: daily housekeeping, the occurrences of reminders, and the follow-ups
+and expiries of tasks and approvals."""
 
 import functools
 
@@ -7,7 +8,17 @@ import asyncpg
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import agent_runs, events, jobs, llm_calls, messages, outbound, reminders, web
+from app.db.repos import (
+    agent_runs,
+    events,
+    jobs,
+    llm_calls,
+    messages,
+    outbound,
+    reminders,
+    tasks,
+    web,
+)
 from app.db.repos.jobs import Job
 from app.integrations.throttle import DailyQuotaExhausted
 from app.memory.embedder import Embedder, embed_missing
@@ -19,6 +30,8 @@ from app.reminders.firing import (
     reminder_job,
 )
 from app.scheduler.jobs_loop import Finish, Handler
+from app.tasks import ops as task_ops
+from app.tasks.jobs import approval_expire_job, task_expire_job, task_wake_job
 
 logger = get_logger("scheduler.handlers")
 
@@ -64,10 +77,11 @@ async def housekeeping(
             conn, stopped_days=stopped_keep_days, closed_days=retention_days
         )
         old_web = await web.delete_expired(conn)
+        old_tasks = await tasks.delete_finished_older_than(conn, days=retention_days)
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
         "%s fixed texts, %s inbox entries without a message, %s agent runs, %s reminders "
-        "(stopped ones after %s days); %s expired web cache rows",
+        "(stopped ones after %s days); %s expired web cache rows; %s finished tasks",
         retention_days,
         old_messages,
         old_texts,
@@ -76,6 +90,7 @@ async def housekeeping(
         old_reminders,
         stopped_keep_days,
         old_web,
+        old_tasks,
     )
     try:
         embedded = await embed_missing(pool, embedder)
@@ -108,4 +123,7 @@ def handlers(
         ),
         REMINDER_JOB: functools.partial(reminder_job, rules=firing or FiringRules()),
         ANSWER_JOB: answer_job,
+        task_ops.WAKE_JOB: task_wake_job,
+        task_ops.EXPIRE_JOB: task_expire_job,
+        task_ops.APPROVAL_EXPIRE_JOB: approval_expire_job,
     }

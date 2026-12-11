@@ -14,7 +14,7 @@ where its effect lands:
 
 import re
 from abc import ABC
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar, Generic, Literal, TypeVar
@@ -26,7 +26,8 @@ from pydantic import BaseModel, ValidationError
 from app.db.pool import Connection
 from app.integrations.base import ToolSpec
 
-Risk = Literal["READ", "WRITE", "IRREVERSIBLE"]
+Risk = Literal["READ", "NOTE", "WRITE", "IRREVERSIBLE"]
+# NOTE (Phase 6): changes only the agent's own notes about a task; allowed after web content.
 MAX_TOOL_TIMEOUT_S = 30.0  # a single tool must stay well inside the 60-second lock lease
 _NAME = re.compile(r"^[a-z][a-z_]{0,39}$")
 
@@ -65,6 +66,8 @@ class ToolContext:
     user_text: str = ""  # the user's messages of this turn
     private_text: str = ""  # what the bot knows of the user: must not leave in a query
     earlier_text: str = ""  # the user's own messages just before this turn
+    approved: bool = False  # the user approved exactly this call (Phase 6)
+    task_id: int | None = None  # the task this run works on, if it woke for one
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,7 @@ class ToolScope:
     user_text: str = ""  # the user's messages of this turn
     private_text: str = ""  # what the bot knows of the user (facts, phone)
     earlier_text: str = ""  # the user's own messages just before this turn
+    task_id: int | None = None  # the task this run woke for
 
     def for_call(self, key: UUID, run: RunView | None = None) -> "ToolContext":
         return ToolContext(
@@ -92,6 +96,7 @@ class ToolScope:
             user_text=self.user_text,
             private_text=self.private_text,
             earlier_text=self.earlier_text,
+            task_id=self.task_id,
         )
 
 
@@ -143,12 +148,21 @@ class Tool(ABC, Generic[Args]):
     timeout_s: ClassVar[float] = 10.0
     untrusted_output: ClassVar[bool] = False  # its output comes from outside (Phase 5)
     transactional: ClassVar[bool] = False  # a WRITE that lands in our database
-    # Checked just before an approved action runs (Phase 6): why it may no longer run.
-    recheck: ClassVar[Callable[[ToolContext, Any], Awaitable[str | None]] | None] = None
 
     def redact(self, args: Args) -> dict[str, Any]:
         """What the journal may keep of the arguments. By default nothing."""
         return {}
+
+    async def recheck(self, ctx: ToolContext, args: Args) -> str | None:
+        """Just before an approved call runs (Phase 6): why it may no longer run, or None.
+        By default nothing; ``apply`` still checks what it always checks."""
+        return None
+
+    def summary(self, args: Args, timezone: str) -> str:
+        """What the user approves, written by code from the exact arguments (Phase 6).
+        A tool that can need approval says it in its own words."""
+        shown = ", ".join(f"{k}: {v}" for k, v in args.model_dump(exclude_none=True).items())
+        return f"{self.name} ({shown})"[:600]
 
     async def run(self, ctx: ToolContext, args: Args) -> ToolOutput:
         raise NotImplementedError(f"{self.name} has no run")
@@ -177,6 +191,10 @@ class Registry:
     @property
     def names(self) -> list[str]:
         return list(self._tools)
+
+    @property
+    def tools(self) -> list[Tool[Any]]:
+        return list(self._tools.values())
 
     def specs(self) -> tuple[ToolSpec, ...]:
         """The declarations sent to the model, in registration order."""
@@ -225,8 +243,10 @@ def _check(tool: Tool[Any]) -> None:
     if not 0 < tool.timeout_s <= MAX_TOOL_TIMEOUT_S:
         raise ValueError(f"{tool.name}: the timeout must be between 0 and {MAX_TOOL_TIMEOUT_S} s")
     if tool.transactional:
-        if tool.risk != "WRITE" or not _overrides(tool, "apply"):
-            raise ValueError(f"{tool.name}: a transactional tool is a WRITE with apply")
+        if tool.risk not in ("WRITE", "NOTE") or not _overrides(tool, "apply"):
+            raise ValueError(f"{tool.name}: a transactional tool is a WRITE or NOTE with apply")
+    elif tool.risk == "NOTE":
+        raise ValueError(f"{tool.name}: a NOTE changes only our database, so it is transactional")
     elif not _overrides(tool, "run"):
         raise ValueError(f"{tool.name} needs run")
     if tool.risk == "WRITE" and not tool.transactional and not _overrides(tool, "find_by_key"):

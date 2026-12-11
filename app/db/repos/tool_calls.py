@@ -17,7 +17,7 @@ import asyncpg
 
 from app.db.pool import Connection
 
-Risk = Literal["READ", "WRITE", "IRREVERSIBLE", "NONE"]  # NONE: no such tool
+Risk = Literal["READ", "NOTE", "WRITE", "IRREVERSIBLE", "NONE"]  # NONE: no such tool
 CallStatus = Literal["pending", "started", "done", "failed", "rejected", "unknown"]
 SETTLED: frozenset[CallStatus] = frozenset({"done", "failed", "rejected", "unknown"})
 

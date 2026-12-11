@@ -85,6 +85,8 @@ NUMBERS_NOTE = (
 # now (then the tools are switched off). The caller adds the prompt and the history.
 StepModel = Callable[[Sequence[Turn], str | None], Awaitable[BotReply]]
 RunEnd = Literal["done", "step_limit", "time_limit"]
+# Calls one run may hand to the user to approve (Phase 6); more are refused.
+MAX_PROPOSALS = 3
 # One tool result, in estimated tokens: results share a part of the prompt's budget
 # (app/bot/context.py, TOOL_RESULTS_TOKENS).
 MAX_TOOL_RESULT_TOKENS = 600
@@ -96,6 +98,14 @@ class Limits:
     max_work_s: float = 90.0
     # With less working time than this left, the next call is the last, without tools.
     final_call_reserve_s: float = 20.0
+
+
+@dataclass(frozen=True)
+class Proposal:
+    """A call frozen for the user to approve: the tool and its exact arguments."""
+
+    tool: str
+    args: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -112,6 +122,7 @@ class RunResult:
     tool_calls: int  # calls the model asked for, refused ones included
     done_tools: tuple[str, ...] = ()  # the names of the calls that were done, in order
     read_outside: bool = False  # a web tool gave this run outside content (Phase 5)
+    proposals: tuple[Proposal, ...] = ()  # calls waiting for the user's approval (Phase 6)
 
 
 class AgentLoop:
@@ -128,10 +139,12 @@ class AgentLoop:
         limits: Limits | None = None,
         clock: Callable[[], float] = time.monotonic,
         known_text: str = "",
+        approvals: bool = False,
     ) -> None:
         """``known_text`` is what the reply may quote besides the tool results: the
         user's messages, what the bot remembers and the date and time it was shown."""
         self._known_text = known_text
+        self._approvals = approvals  # calls that need approval are frozen, not refused
         self._model = model
         self._registry = registry
         self._journal = journal
@@ -227,7 +240,14 @@ class AgentLoop:
         except ValidationError as exc:
             refused = Outcome.error("rejected", "invalid_arguments", invalid_arguments(exc))
             return NewCall(call, tool.risk, key, {}, refused)
-        verdict = policy.check(tool, tainted=tainted)
+        verdict = policy.check(tool, tainted=tainted, approvals=self._approvals)
+        if verdict.approval and len(self._proposals()) >= MAX_PROPOSALS:
+            refused = Outcome.error(
+                "rejected",
+                "too_many_approvals",
+                f"At most {MAX_PROPOSALS} actions can wait for approval at once. Not done.",
+            )
+            return NewCall(call, tool.risk, key, tool.redact(args), refused)
         if not verdict.allowed:
             assert verdict.code is not None and verdict.detail is not None
             refused = Outcome.error("rejected", verdict.code, verdict.detail)
@@ -322,6 +342,7 @@ class AgentLoop:
             tool_calls=len(calls),
             done_tools=tuple(c.call.name for c in done_calls),
             read_outside=self._read_outside(),
+            proposals=self._proposals(),
         )
         logger.info(
             "Agent run %s: %s model call(s), %s tool call(s), %.1f s of work",
@@ -339,6 +360,16 @@ class AgentLoop:
             fallback_text(status, self._language), unfinished.reports, self._language
         )
         return dataclasses.replace(unfinished, text=text)
+
+    def _proposals(self) -> tuple[Proposal, ...]:
+        """The calls of this run that wait for approval, each once, in the order asked."""
+        found: dict[str, Proposal] = {}
+        for step in self._steps:
+            for c in step.calls:
+                if c.outcome is not None and c.outcome.error_code == policy.WAITING_FOR_APPROVAL:
+                    key = json.dumps([c.call.name, c.call.args], sort_keys=True, ensure_ascii=False)
+                    found.setdefault(key, Proposal(c.call.name, dict(c.call.args)))
+        return tuple(found.values())
 
     # -- the number check ----------------------------------------------------------------
 

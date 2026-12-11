@@ -23,6 +23,7 @@ from app.core import crash_points
 from app.core.logging import get_logger
 from app.db.repos import agent_runs, conversations, events, messages, outbound, users
 from app.db.repos.conversations import Claim
+from app.db.repos.events import Event
 from app.db.repos.messages import Inbound
 from app.db.repos.outbound import Kind
 from app.integrations.base import BaseAIClient
@@ -31,7 +32,9 @@ from app.memory.embedder import Embedder, embed_user_facts
 from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox, Sender
-from app.worker import agent_turn, command_turn, reminder_turn, session_work
+from app.tasks import ops as task_ops
+from app.worker import agent_turn, command_turn, reminder_turn, routing, session_work, task_turn
+from app.worker.commit import commit_answer
 
 logger = get_logger("worker.turn")
 
@@ -68,6 +71,7 @@ class TurnDeps:
     registry: Registry  # the tools the model may use
     agent_limits: Limits = Limits()
     now: Callable[[], datetime] = _utc_now
+    update_template: str = ""  # tells a user a task result waits (empty: none yet)
 
 
 async def run_turn(deps: TurnDeps, claim: Claim) -> float:
@@ -113,6 +117,8 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         run = await agent_runs.open_for(conn, user.id)
         if run is not None and run.turns:  # a run stopped midway answers its own messages
             batch = [e for e in batch if e.id in run.event_ids] or batch
+        else:
+            batch = _one_kind_of_work(batch)
         event_ids = [e.id for e in batch]
         inbound: list[Inbound] = []
         session = None
@@ -126,8 +132,11 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         return await command_turn.delete_now(deps, claim, user)
     session_id = session.id if session else None
 
-    # Due reminders and presses of their buttons are code's work, done before the rest.
+    # Due reminders, button presses, answers to a task's question and approvals are
+    # code's work, done before the rest.
     done_by_code = await reminder_turn.handle(deps, claim, user, outbox, batch, inbound)
+    rest = [e for e in batch if e.id not in done_by_code]
+    done_by_code |= await routing.handle(deps, claim, user, outbox, rest, inbound)
     if done_by_code:
         handled_messages = {e.message_id for e in batch if e.id in done_by_code}
         batch = [e for e in batch if e.id not in done_by_code]
@@ -135,10 +144,13 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         inbound = [m for m in inbound if m.id not in handled_messages]
         if not batch:
             return 0
+    woke = task_turn.task_event(batch)
+    if woke is not None:  # a task's own run; nothing else is in this batch
+        return await task_turn.handle(deps, claim, user, outbox, woke, session)
 
     chat = [m for m in inbound if m.type not in context.SILENT_TYPES]
     if not chat:  # only reactions and the like: nothing to answer
-        await _commit(deps, claim, event_ids, body=None, session_id=session_id)
+        await commit_answer(deps, claim, event_ids, body=None, session_id=session_id)
         return 0
     command = await command_turn.run_command(deps, claim, user, outbox, batch, chat)
     if not isinstance(command, command_turn.NotACommand):
@@ -152,6 +164,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     kind: Kind = "fallback"
     fold_after = facts_changed = False
     run_end: agent_turn.RunEnd | None = None
+    proposals: tuple[agent_turn.Proposal, ...] = ()
     if any(e.attempts >= MAX_EVENT_ATTEMPTS for e in batch):
         # Turns on these messages keep dying: stop trying, so they cannot use up the quota.
         error = f"gave up after {MAX_EVENT_ATTEMPTS} attempts"
@@ -189,9 +202,10 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
             return outcome.seconds  # nothing is committed: the messages stay open
         body, kind, fold_after = outcome.body, outcome.kind, outcome.history_overflowed
         run_end, facts_changed = outcome.run_end, outcome.facts_changed
+        proposals = outcome.proposals
         crash_points.reached("after_llm")
 
-    draft_id = await _commit(
+    drafts = await commit_answer(
         deps,
         claim,
         event_ids,
@@ -200,9 +214,15 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
         kind=kind,
         error=error,
         run_end=run_end,
+        proposals=proposals,
+        language=language,
+        timezone=user.timezone,
     )
     crash_points.reached("after_draft")
-    status = await outbox.send(draft_id) if draft_id is not None else "none"
+    status = "none"
+    for number, draft_id in enumerate(drafts):
+        sent = await outbox.send(draft_id)
+        status = sent if number == 0 else status
     logger.info(
         "User %s: %s to %s message(s), %s, %.1f s",
         user.id,
@@ -218,44 +238,10 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     return 0
 
 
-async def _commit(
-    deps: TurnDeps,
-    claim: Claim,
-    event_ids: list[int],
-    *,
-    body: str | None,
-    session_id: int | None,
-    kind: Kind = "reply",
-    error: str | None = None,
-    run_end: agent_turn.RunEnd | None = None,
-) -> int | None:
-    """Fenced: save the reply as a draft, mark exactly these events handled, and close
-    the user's open agent run (as failed when ``run_end`` is None).
-
-    The reply joins the session of the messages it answers.
-    """
-    async with conversations.fenced(deps.pool, claim) as (conn, _):
-        await agent_turn.close_open_run(conn, claim.user_id, run_end)
-        draft_id = None
-        if body is not None:
-            # Fixed texts are not part of the chat history the model sees.
-            message_id = None
-            if kind == "reply":
-                message_id = await messages.insert_reply(
-                    conn,
-                    user_id=claim.user_id,
-                    text=body,
-                    session_id=session_id,
-                    from_outside=run_end is not None and run_end.read_outside,
-                )
-            draft_id = await outbound.create_draft(
-                conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id
-            )
-        # Whatever waited for a YES is off: the user wrote something else.
-        await conversations.clear_pending_command(conn, claim.user_id)
-        handled = await events.mark_processed(conn, claim.user_id, event_ids, error=error)
-        if handled != len(event_ids):
-            raise RuntimeError(
-                f"user {claim.user_id}: {handled} of {len(event_ids)} events were still open"
-            )
-        return draft_id
+def _one_kind_of_work(batch: list[Event]) -> list[Event]:
+    """What one turn handles: the user's messages go first, with due reminders; with
+    no message waiting, one task event (a task runs on its own)."""
+    if any(e.kind == "message" for e in batch):
+        return [e for e in batch if e.kind not in task_ops.TASK_EVENTS]
+    woke = [e for e in batch if e.kind in task_ops.TASK_EVENTS]
+    return [e for e in batch if e.kind not in task_ops.TASK_EVENTS] + woke[:1]

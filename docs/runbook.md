@@ -198,3 +198,18 @@ It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `m
 | The bot says it can't search | No `TAVILY_API_KEY`, or the key was refused (log: "Search refused the API key") | Set or renew the key; restart the worker |
 | "No more web searches this month" | `search_usage` reached `SEARCH_MONTHLY_LIMIT`, or Tavily answered 432/433 | Wait for the month, or raise the limit if the plan allows |
 | A page "could not be read" | Not public, too large, not HTML or plain text, or needs JavaScript | Expected; the snippets usually answer |
+
+## 10. Tasks and approvals (Phase 6)
+
+- **Settings.** `UPDATE_TEMPLATE` (empty: a result that lands outside the 24-hour window waits for the user's next message; `update_v2` once Meta approves it). Budgets are fixed in `app/tasks/states.py`: 3 open tasks per user, 40 model calls and 7 days per task, follow-ups at least 15 minutes apart, at most one progress message per task every 10 minutes.
+- **Open tasks and their runs:** `SELECT t.id, t.goal, t.status, count(r.id) AS runs FROM tasks t LEFT JOIN agent_runs r ON r.task_id = t.id GROUP BY t.id ORDER BY t.id DESC;`
+- **Approvals:** `SELECT id, tool, status, summary, expires_at FROM approvals ORDER BY id DESC LIMIT 20;` `waiting` is shown to the user with Approve and Cancel; `running` means the approved call has started and not yet been recorded (one older than an hour is marked failed by the expiry job).
+- **Questions waiting for the user:** `SELECT id, task_id, kind, status, expires_at FROM pending_inputs ORDER BY id DESC LIMIT 20;` A code (OTP) answer is stored only until the task's run uses it; the chat history shows `[otp]`.
+- **Stop everything a user's tasks are doing:** the user sends `STOP ALL` (also "badhu bandh karo", "sab band karo"). Reminders are not touched; the privacy STOP still stops the bot.
+- **Task evals:** `uv run python -m scripts.run_task_evals` (20 goals, stand-in web, moving clock; gate G1 is 16). `--goal <id>` runs one; `--resume <folder>` finishes an interrupted run.
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A task never wakes | The `task_wake` job failed or was cancelled | `SELECT * FROM jobs WHERE kind = 'task_wake' ORDER BY id DESC LIMIT 5;` and the worker log |
+| An approval press says it is no longer active | It expired (15 minutes after delivery), was decided, or its task closed | Expected; the user asks again |
+| A task ended "failed" with "used its budget" | 40 model calls or 7 days reached | Expected; the user can start a narrower task |

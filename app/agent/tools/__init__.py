@@ -11,6 +11,7 @@ from app.agent.tools.reminders import (
     SnoozeReminder,
     UpdateReminder,
 )
+from app.agent.tools.tasks import task_tools
 from app.agent.tools.web import WebAccess, web_tools
 from app.memory.embedder import Embedder
 
@@ -34,6 +35,7 @@ def default_registry(embedder: Embedder, web: WebAccess | None = None) -> Regist
             UpdateReminder(),
             CancelReminder(),
             SnoozeReminder(),
+            *task_tools(),
             *(web_tools(web) if web is not None else []),
         ]
     )

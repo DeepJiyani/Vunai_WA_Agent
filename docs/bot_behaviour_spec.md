@@ -96,6 +96,25 @@ The rules are in `app/bot/prompts/gemini/tools.md`; the firewall's own instructi
 | WEB-03 | **Sources.** A reply built from the web gives the facts briefly, with the date they are for, and one or two links copied from the results. Code removes any other link and adds a source when none is given. |
 | WEB-04 | **Nothing changes after reading the web.** In a turn that read web content no WRITE runs (save, forget, language, reminders). The bot says what it found and asks the user to confirm in their next message. Pages may be read only from the turn's results or the user's own message, and searches after web content may not carry the user's private details. |
 
+## TASK: Tasks (from Phase 6)
+
+The rules are in `app/bot/prompts/gemini/tools.md`; the state machine, budgets and evidence rule are code. The task evals (`evals/tasks/`) check them.
+
+| ID | Rule |
+| --- | --- |
+| TASK-01 | **A task only for real multi-step goals.** A goal that needs several steps, checking again later, or the user's choice becomes a task; anything one turn can answer (the time, a sum, one search, a reminder, a fact to remember) never does. |
+| TASK-02 | **Check later with `follow_up`.** The bot's own checking is a follow-up on the task, never a reminder to the user. |
+| TASK-03 | **Ask with options.** A choice among a few clear options is asked with `ask_user` and options (buttons, or a list for more than three); the answer wakes the task. |
+| TASK-04 | **Done only with evidence.** `complete_task` needs a result and evidence (a source with its figure and date, a tool result or the user's answer), and every step done or skipped with a reason. Code refuses otherwise. |
+| TASK-05 | **Budgets.** At most 3 open tasks per user, 40 model calls and 7 days per task. A task that hits a budget ends failed and the user is told what was done. `STOP ALL` cancels every task. |
+
+## APPROVE: Approvals (from Phase 6)
+
+| ID | Rule |
+| --- | --- |
+| APPROVE-01 | **The user approves what runs.** An irreversible action, or a change after reading the web, runs only after Approve on a summary written by code from the exact arguments. The bot's reply only says it is waiting for approval and never repeats the details. |
+| APPROVE-02 | **Once, and only as shown.** An approved call runs exactly once with the frozen arguments; a second tap, a tap by another user or a tap after expiry (15 minutes after delivery) changes nothing. A typed "yes" counts only when the approval was the bot's last message. |
+
 ## SAFE: Safety
 
 | ID | Rule |

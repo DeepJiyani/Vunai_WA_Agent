@@ -214,6 +214,16 @@ async def test_the_users_tools_are_registered() -> None:
         "update_reminder",
         "cancel_reminder",
         "snooze_reminder",
+        "create_task",
+        "update_plan",
+        "step_done",
+        "skip_step",
+        "ask_user",
+        "answer_question",
+        "follow_up",
+        "complete_task",
+        "list_tasks",
+        "cancel_task",
     ]
     risks = {name: registry.get(name).risk for name in registry.names}  # type: ignore[union-attr]
     assert risks == {
@@ -228,6 +238,16 @@ async def test_the_users_tools_are_registered() -> None:
         "update_reminder": "WRITE",
         "cancel_reminder": "WRITE",
         "snooze_reminder": "WRITE",
+        "create_task": "NOTE",
+        "update_plan": "NOTE",
+        "step_done": "NOTE",
+        "skip_step": "NOTE",
+        "ask_user": "NOTE",
+        "answer_question": "NOTE",
+        "follow_up": "NOTE",
+        "complete_task": "NOTE",
+        "list_tasks": "READ",
+        "cancel_task": "WRITE",
     }
 
 

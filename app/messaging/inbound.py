@@ -15,9 +15,10 @@ from typing import Literal
 import asyncpg
 
 from app.core.logging import get_logger
-from app.db.repos import conversations, events, messages, outbound, users
+from app.db.repos import approvals, conversations, events, messages, outbound, users
 from app.messaging import commands
 from app.messaging.parse import InboundMessage, StatusUpdate
+from app.tasks import otp
 
 logger = get_logger("messaging.inbound")
 
@@ -56,14 +57,22 @@ async def save_message(pool: asyncpg.Pool, message: InboundMessage) -> SavedMess
             await users.activate_if_invited(conn, user.id)
             logger.info("User %s activated by their first message", user.id)
 
+        text, details = message.text, message.details
+        if message.type == "text" and otp.code_in(text) is not None:
+            # A code a task waits for is never stored: only "[otp]" is (Phase 6).
+            if await messages.exists(conn, message.wa_message_id):
+                return SavedMessage("duplicate", user.id)
+            taken = await otp.take_code(conn, user.id, text)
+            if taken is not None:
+                text, details = otp.REDACTED, {**(details or {}), "otp": taken}
         message_id = await messages.insert_inbound(
             conn,
             user_id=user.id,
             wa_message_id=message.wa_message_id,
             type=message.type,
-            text=message.text,
+            text=text,
             reply_to_wa_id=message.reply_to_wa_id,
-            payload=message.details,
+            payload=details,
             sent_at=message.sent_at,
         )
         if message_id is None:
@@ -96,6 +105,13 @@ async def save_status(pool: asyncpg.Pool, status: StatusUpdate) -> str | None:
             error_code=status.error_code,
             error=status.error,
         )
+        if new_status in ("delivered", "read"):  # an approval's 15 minutes start now
+            outbound_id = await conn.fetchval(
+                "SELECT id FROM outbound_messages WHERE wa_message_id = $1",
+                status.wa_message_id,
+            )
+            if outbound_id is not None:
+                await approvals.mark_delivered(conn, outbound_id)
     if new_status in ("failed", "held"):
         logger.warning(
             "Message %s was not delivered: status=%s code=%s",

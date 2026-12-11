@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.core.logging import get_logger
-from app.db.repos import conversations, events, messages, outbound, users
+from app.db.repos import conversations, events, messages, outbound, tasks, users
 from app.db.repos.conversations import Claim
 from app.db.repos.events import Event
 from app.db.repos.messages import Inbound
@@ -19,6 +19,8 @@ from app.messaging import commands, fallbacks, privacy
 from app.messaging.fallbacks import FallbackKey
 from app.messaging.inbound import RESUMED
 from app.messaging.outbound import Outbox
+from app.tasks import ops as task_ops
+from app.tasks import texts as task_texts
 
 if TYPE_CHECKING:
     from app.worker.turn import TurnDeps
@@ -66,8 +68,17 @@ async def run_command(
     async with conversations.fenced(deps.pool, claim) as (conn, _):
         waiting = await conversations.pending_command(conn, user.id)
         confirms = waiting == DELETE_COMMAND and found == ["yes"]
-        key: FallbackKey
-        if "stop" in found:
+        key: FallbackKey | None = None
+        body: str | None = None
+        if "stop_all" in found and "stop" not in found:
+            # Every task, with its follow-ups, questions and approvals; reminders stay.
+            stopped = await tasks.open_for_user(conn, user.id)
+            for task in stopped:
+                locked = await tasks.get(conn, task.id, lock=True)
+                if locked is not None and not locked.finished:
+                    await task_ops.close(conn, locked, "cancelled")
+            body = task_texts.text("stop_all", language, count=str(len(stopped)))
+        elif "stop" in found:
             # Replies that still wait are cancelled first, so the text below is the last.
             await outbound.cancel_open(conn, user.id)
             await users.set_status_by_id(conn, user.id, "stopped")
@@ -92,9 +103,10 @@ async def run_command(
             await conversations.clear_pending_command(conn, user.id)
         # A command is not part of the conversation: the model never reads it.
         await messages.mark_as_commands(conn, command_ids or [m.id for m in chat])
-        draft_id = await outbound.create_draft(
-            conn, user_id=user.id, kind="notice", body=fallbacks.fallback_text(key, language)
-        )
+        if body is None:
+            assert key is not None
+            body = fallbacks.fallback_text(key, language)
+        draft_id = await outbound.create_draft(conn, user_id=user.id, kind="notice", body=body)
         await events.mark_processed(conn, user.id, event_ids)
 
     await deps.whatsapp.mark_read(chat[-1].wa_message_id, typing=False)

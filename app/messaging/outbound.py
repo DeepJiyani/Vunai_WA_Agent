@@ -34,7 +34,7 @@ from app.db.repos.conversations import Claim
 from app.db.repos.heartbeats import Heartbeat
 from app.db.repos.outbound import WINDOW_CLOSED_CODE, Outbound
 from app.integrations.whatsapp_client import Accepted, Doubtful, NotSent, Rejected, SendOutcome
-from app.messaging.content import Button, Template
+from app.messaging.content import Button, ListMenu, Template
 from app.messaging.parse import OutboundRef
 
 logger = get_logger("messaging.outbound")
@@ -57,6 +57,10 @@ class Sender(Protocol):
         self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
     ) -> SendOutcome: ...
 
+    async def send_list(
+        self, to: str, body: str, menu: ListMenu, *, ref: str | None = None
+    ) -> SendOutcome: ...
+
     async def send_template(
         self, to: str, template: Template, *, ref: str | None = None
     ) -> SendOutcome: ...
@@ -73,6 +77,8 @@ def _send_call(
         return sender.send_template(to, content.template, ref=ref)
     if content.buttons:
         return sender.send_buttons(to, row.body, content.buttons, ref=ref)
+    if content.menu is not None:
+        return sender.send_list(to, row.body, content.menu, ref=ref)
     return sender.send_text(to, row.body, ref=ref)
 
 

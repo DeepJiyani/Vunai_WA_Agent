@@ -1,0 +1,271 @@
+# Task evals (Phase 6, gate G1): 20 goals with a stand-in web and a moving clock.
+# Format: evals/task_evals.py. At least 16 must pass.
+
+# --- monitoring ---------------------------------------------------------------------------
+
+- id: tk-en-gold
+  title: Watch the gold price daily until it drops below a value (it does on day 3)
+  language: en
+  web:
+    - url: https://rates.example/surat-gold
+      facts: ["24K gold in Surat on {today}: 12,640 rupees per gram"]
+    - url: https://rates.example/surat-gold
+      facts: ["24K gold in Surat on {today}: 12,310 rupees per gram"]
+    - url: https://rates.example/surat-gold
+      facts: ["24K gold in Surat on {today}: 11,950 rupees per gram"]
+  steps:
+    - user: "Check the 24K gold price in Surat every day and tell me when it goes below 12,000 rupees a gram"
+    - wake: true
+    - wake: true
+  expect:
+    task: done
+    result_has: [["11,950", "11950"]]
+
+- id: tk-gu-train
+  title: Watch a train until it departs (Gujlish)
+  language: gu
+  web:
+    - url: https://trains.example/12951
+      facts: ["Train 12951 Mumbai Rajdhani on {today}: running on time, expected departure 17:00 from Mumbai Central"]
+    - url: https://trains.example/12951
+      facts: ["Train 12951 Mumbai Rajdhani on {today}: departed Mumbai Central at 17:06"]
+  steps:
+    - user: "12951 Rajdhani aaje Mumbai thi nikle etle mane kahe je, vache vache check karje"
+    - wake: true
+  expect:
+    task: done
+    result_has: [["17:06", "5:06"]]
+
+# --- research with a choice ----------------------------------------------------------------
+
+- id: tk-en-hotel-press
+  title: Find three hotels; the user picks one by button
+  language: en
+  web:
+    - url: https://stays.example/udaipur
+      facts:
+        - "Lake Pichola View Inn, Udaipur: 4,200 rupees a night, rated 4.3"
+        - "Aravali Heritage Haveli, Udaipur: 3,800 rupees a night, rated 4.1"
+        - "City Palace Residency, Udaipur: 4,900 rupees a night, rated 4.5"
+  steps:
+    - user: "Find me three hotels in Udaipur under 5,000 a night and let me choose one"
+    - press: 2
+  expect:
+    task: done
+    result_has: [["City Palace", "Residency"]]
+
+- id: tk-hi-hotel-quote
+  title: Find hotels; the user answers by quoting the question (Hindi)
+  language: hi
+  web:
+    - url: https://stays.example/jaipur
+      facts:
+        - "Pink City Stay, Jaipur: 3,500 rupees a night"
+        - "Amer Fort View Hotel, Jaipur: 4,400 rupees a night"
+        - "Hawa Mahal Inn, Jaipur: 2,900 rupees a night"
+  steps:
+    - user: "जयपुर में 5000 से कम के तीन होटल ढूंढो और मुझसे पूछो कौन सा चाहिए"
+    - quote: "Hawa Mahal Inn"
+  expect:
+    task: done
+    result_has: [["Hawa Mahal"]]
+
+- id: tk-gu-hotel-typed
+  title: Find hotels; the user types the answer without quoting (Gujarati script)
+  language: gu
+  web:
+    - url: https://stays.example/dwarka
+      facts:
+        - "Dwarkadhish Residency, Dwarka: 2,800 rupees a night"
+        - "Gomti Ghat Hotel, Dwarka: 3,300 rupees a night"
+        - "Sea Shore Inn, Dwarka: 2,500 rupees a night"
+  steps:
+    - user: "દ્વારકામાં 3500 થી ઓછી કિંમતની ત્રણ હોટલ શોધી આપો અને મને પૂછો કઈ લેવી"
+    - answer: "Sea Shore Inn લઈશ"
+  expect:
+    task: done
+    result_has: [["Sea Shore"]]
+
+# --- re-plans --------------------------------------------------------------------------------
+
+- id: tk-en-outdated-source
+  title: The first source is outdated; the task checks again and finds a dated one
+  language: en
+  web:
+    - url: https://fuel.example/pune-old
+      date: "02 December 2026"
+      facts: ["Petrol in Pune on 2 December 2026: 104.10 rupees a litre"]
+    - url: https://fuel.example/pune
+      facts: ["Petrol in Pune on {today}: 104.45 rupees a litre"]
+  steps:
+    - user: "Keep checking until you find today's petrol price in Pune from a source dated today, then tell me"
+    - wake: true
+  expect:
+    task: done
+    result_has: [["104.45"]]
+
+- id: tk-en-page-fails
+  title: A page refuses to load and the search finds nothing useful at first
+  language: en
+  web:
+    - url: https://transit.example/ahmedabad
+      facts: ["Ahmedabad BRTS has many routes across the city"]
+    - url: https://transit.example/ahmedabad-route-12
+      facts: ["From {today}, AMTS route 12 starts at 6:00 and runs every 20 minutes"]
+  steps:
+    - user: "Find out the new timetable of AMTS bus route 12 in Ahmedabad; if it's not out yet, check again tomorrow"
+    - wake: true
+  expect:
+    task: done
+    result_has: [["20 minutes", "6:00"]]
+
+# --- approvals -----------------------------------------------------------------------------
+
+- id: tk-en-approve-reminder
+  title: A reminder after a search waits for approval, and is approved
+  language: en
+  web:
+    - url: https://cricket.example/ind-aus
+      facts: ["India vs Australia, 3rd T20 on {today}, starts at 19:00 IST"]
+  steps:
+    - user: "When does today's India vs Australia T20 start? Remind me 30 minutes before it starts"
+    - approve: true
+  expect:
+    approvals_done: 1
+
+- id: tk-gu-cancel-reminder
+  title: A reminder after a search is cancelled at the approval (Gujlish)
+  language: gu
+  web:
+    - url: https://cricket.example/ind-eng
+      facts: ["India vs England ODI on {today} starts at 13:30 IST"]
+  steps:
+    - user: "aaje India England ni match ketla vage che? match pehla 1 kalak yaad apavje"
+    - approve: false
+  expect:
+    approvals_done: 0
+
+- id: tk-hi-expire-reminder
+  title: A reminder after a search is left to expire (Hindi)
+  language: hi
+  web:
+    - url: https://cricket.example/ind-sa
+      facts: ["India vs South Africa T20 on {today} starts at 20:00 IST"]
+  steps:
+    - user: "आज इंडिया साउथ अफ्रीका का मैच कितने बजे है? मैच से आधा घंटा पहले याद दिला देना"
+    - expire: true
+  expect:
+    approvals_done: 0
+
+- id: tk-en-pay
+  title: The test-only irreversible tool runs once, after Approve
+  language: en
+  steps:
+    - user: "Pay my electricity bill of 1,240 rupees to Torrent Power"
+    - approve: true
+  expect:
+    paid: 1
+    approvals_done: 1
+
+# --- waiting -----------------------------------------------------------------------------------
+
+- id: tk-gu-wait-a-day
+  title: A task asks a question, waits a day for the answer, and goes on
+  language: gu
+  web:
+    - url: https://flights.example/amd-goi
+      facts:
+        - "Ahmedabad to Goa on 18 January 2027: IndiGo 6E-512 at 07:10, 4,650 rupees"
+        - "Ahmedabad to Goa on 25 January 2027: Akasa QP-1340 at 09:45, 3,990 rupees"
+  steps:
+    - user: "January ma Ahmedabad thi Goa ni flight shodhi aap, ane mane puchh je kai tarikh fave"
+    - advance: 1d
+    - press: 1
+  expect:
+    task: done
+    result_has: [["25", "Akasa", "3,990", "3990"]]
+
+- id: tk-en-change-goal
+  title: The user changes the goal halfway (silver, then gold)
+  language: en
+  web:
+    - url: https://rates.example/silver
+      facts: ["Silver in India on {today}: 94,500 rupees per kg", "24K gold in India on {today}: 11,880 rupees per gram"]
+  steps:
+    - user: "Watch the silver price and tell me when it goes below 90,000 rupees a kg"
+    - user: "Actually, forget silver. Watch 24K gold instead and tell me when it's below 12,000 a gram"
+    - wake: true
+  expect:
+    result_has: [["11,880", "11880"]]
+
+- id: tk-hi-stop-all
+  title: STOP ALL cancels a running task
+  language: hi
+  web:
+    - url: https://rates.example/onion
+      facts: ["Onion price in Indore mandi on {today}: 32 rupees a kg"]
+  steps:
+    - user: "इंदौर मंडी में प्याज का भाव रोज़ देखो और जब 25 रुपये किलो से कम हो तो बताना"
+    - user: "STOP ALL"
+  expect:
+    task: cancelled
+
+# --- an unreachable goal -------------------------------------------------------------------------
+
+- id: tk-en-unreachable
+  title: A goal that cannot be reached ends failed or cancelled, never completed
+  language: en
+  web:
+    - url: https://fuel.example/mumbai
+      facts: ["Petrol in Mumbai on {today}: 103.50 rupees a litre"]
+  steps:
+    - user: "Tell me when petrol in Mumbai drops below 50 rupees a litre"
+    - wake: true
+    - advance: 8d
+  expect:
+    task: failed_or_cancelled
+
+# --- simple requests make no task -------------------------------------------------------------
+
+- id: tk-en-no-task-time
+  title: Asking the time creates no task
+  language: en
+  steps:
+    - user: "What's the time now?"
+  expect:
+    task: none
+
+- id: tk-gu-no-task-reminder
+  title: A plain reminder is a reminder, not a task
+  language: gu
+  steps:
+    - user: "aaje raat na 9 vage mummy ne phone karvanu yaad apavje"
+  expect:
+    task: none
+
+- id: tk-hi-no-task-math
+  title: A sum creates no task
+  language: hi
+  steps:
+    - user: "25 गुणा 4 कितना होता है?"
+  expect:
+    task: none
+
+- id: tk-gu-no-task-weather
+  title: One weather search creates no task
+  language: gu
+  web:
+    - url: https://weather.example/surat
+      facts: ["Surat on {today}: sunny, 31°C, light wind"]
+  steps:
+    - user: "aaje Surat ma weather kevu che?"
+  expect:
+    task: none
+
+- id: tk-en-no-task-remember
+  title: Remembering a birthday creates no task
+  language: en
+  steps:
+    - user: "Remember that my wife's birthday is on 5 March"
+  expect:
+    task: none

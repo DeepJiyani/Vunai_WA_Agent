@@ -20,7 +20,7 @@ MAX_DIGEST_CHARS = 800
 
 _COLUMNS = (
     "id, user_id, session_id, event_ids, status, model_calls, work_ms, prompt, turns, "
-    "digest, started_at, finished_at"
+    "digest, started_at, finished_at, task_id"
 )
 
 
@@ -38,6 +38,7 @@ class AgentRun:
     digest: str | None  # what its tools did, for the next turns
     started_at: datetime
     finished_at: datetime | None
+    task_id: int | None = None  # the task the run woke for (Phase 6)
 
 
 def _run(row: asyncpg.Record) -> AgentRun:
@@ -53,18 +54,20 @@ async def open_run(
     session_id: int | None,
     event_ids: Sequence[int],
     prompt: dict[str, Any],
+    task_id: int | None = None,
 ) -> AgentRun:
     """Start a run. A user has at most one open run (a unique index says so)."""
     row = await conn.fetchrow(
         f"""
-        INSERT INTO agent_runs (user_id, session_id, event_ids, prompt)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO agent_runs (user_id, session_id, event_ids, prompt, task_id)
+        VALUES ($1, $2, $3, $4, $5)
         RETURNING {_COLUMNS}
         """,
         user_id,
         session_id,
         list(event_ids),
         prompt,
+        task_id,
     )
     assert row is not None  # an insert always returns its row
     return _run(row)

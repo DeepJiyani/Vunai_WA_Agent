@@ -8,10 +8,12 @@ import pytest
 
 from app.db.repos import (
     agent_runs,
+    approvals,
     conversations,
     memories,
     memory_embeddings,
     reminders,
+    tasks,
     tool_calls,
     users,
 )
@@ -216,10 +218,40 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
     await reminders.add_occurrence(
         db, reminder_id=reminder.id, user_id=user.id, due_at=datetime.now(UTC), outcome="due"
     )
+    task = await tasks.add(
+        db,
+        user_id=user.id,
+        goal="Find a hotel in Udaipur",
+        done_when="the user picked one",
+        steps=["search"],
+        expires_at=datetime.now(UTC) + timedelta(days=7),
+        tool_key=None,
+    )
+    await tasks.add_input(
+        db,
+        user_id=user.id,
+        task_id=task.id,
+        kind="choice",
+        question="Which one?",
+        options=["A", "B"],
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    await approvals.add(
+        db,
+        user_id=user.id,
+        task_id=task.id,
+        run_id=run.id,
+        tool="set_reminder",
+        args={"text": "x"},
+        args_hash=b"h",
+        summary="Set a reminder: x",
+        key=uuid4(),
+    )
     tables = await user_tables(db)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)
     assert {"sessions", "memories", "memory_embeddings", "jobs"} <= set(tables)
     assert {"agent_runs", "tool_calls", "reminders", "reminder_occurrences"} <= set(tables)
+    assert {"tasks", "task_steps", "approvals", "pending_inputs"} <= set(tables)
     for table in tables:  # the user has a row in every one of them
         assert await rows(db, table) > 0, table
     calls = len(chat.model.calls)

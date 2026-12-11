@@ -30,7 +30,7 @@ from app.db.repos.llm_calls import Purpose
 from app.integrations.base import AIGenerationResult
 from app.integrations.llm_limiter import LlmLimiter, Wait, outcome
 from app.integrations.whatsapp_client import Accepted, SendOutcome
-from app.messaging.content import Button, Template
+from app.messaging.content import Button, ListMenu, Template
 from app.messaging.inbound import save_message
 from app.messaging.parse import InboundMessage
 from app.worker.turn import TurnDeps, run_turn
@@ -150,6 +150,11 @@ class NoWhatsApp:
 
     async def send_buttons(
         self, to: str, body: str, buttons: Sequence[Button], *, ref: str | None = None
+    ) -> SendOutcome:
+        return Accepted(f"wamid.eval.{uuid.uuid4().hex}")
+
+    async def send_list(
+        self, to: str, body: str, menu: ListMenu, *, ref: str | None = None
     ) -> SendOutcome:
         return Accepted(f"wamid.eval.{uuid.uuid4().hex}")
 
