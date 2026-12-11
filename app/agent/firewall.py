@@ -16,6 +16,7 @@ The firewall is a model too, so code checks what it wrote:
 An answer that can't be used fails the tool. Raw text is never passed on instead.
 """
 
+import asyncio
 import json
 import re
 import unicodedata
@@ -25,6 +26,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.bot.tokens import estimate_tokens
+from app.core.exceptions import IntegrationError
 from app.core.logging import get_logger
 from app.integrations.base import BaseAIClient
 from app.integrations.llm_limiter import LimitedClient, LlmLimiter
@@ -143,13 +145,25 @@ class FirewallFailed(Exception):
     """The firewall's answer could not be used; nothing from outside is passed on."""
 
 
+class FirewallBusy(FirewallFailed):
+    """The firewall's model was too busy to answer, also after waiting (Gemini 5xx)."""
+
+
+# Waits before asking the firewall's model again when it is overloaded (seen on 11
+# December 2026: Gemini 503 for several minutes, and every search of a turn failed).
+BUSY_WAITS_S = (2.0, 6.0)
+
+
 class Firewall:
     """Reads outside text with its own model calls, counted under ``firewall``."""
 
-    def __init__(self, client: BaseAIClient, limiter: LlmLimiter, *, model: str) -> None:
+    def __init__(
+        self, client: BaseAIClient, limiter: LlmLimiter, *, model: str, wait_scale: float = 1.0
+    ) -> None:
         self._client = client
         self._limiter = limiter
         self._model = model
+        self._wait_scale = wait_scale  # tests wait 0 seconds
 
     async def read(
         self, *, user_id: int, question: str, sources: list[OutsideText]
@@ -157,24 +171,35 @@ class Firewall:
         """Facts and quotes for ``question`` from ``sources``.
 
         Raises:
-            FirewallFailed: the answer could not be used (the call itself failing
+            FirewallBusy: the model was overloaded, also after two waits.
+            FirewallFailed: the answer could not be used (any other failure of the call
                 raises as the model client does).
         """
         if not sources:
             return FirewallResult(readings=())
         client = LimitedClient(self._client, self._limiter, purpose="firewall", user_id=user_id)
-        try:
-            answer = await ask_json_value(
-                client,
-                model=self._model,
-                instructions=FIREWALL_PROMPT,
-                material=material(question, sources),
-                schema=ANSWER_SCHEMA,
-                max_tokens=MAX_ANSWER_TOKENS,
-            )
-        except UnusableAnswer as exc:
-            raise FirewallFailed(exc.reason) from exc
-        return checked(answer, sources)
+        for attempt, wait in enumerate((*BUSY_WAITS_S, None)):
+            try:
+                answer = await ask_json_value(
+                    client,
+                    model=self._model,
+                    instructions=FIREWALL_PROMPT,
+                    material=material(question, sources),
+                    schema=ANSWER_SCHEMA,
+                    max_tokens=MAX_ANSWER_TOKENS,
+                )
+            except UnusableAnswer as exc:
+                raise FirewallFailed(exc.reason) from exc
+            except IntegrationError as exc:
+                if exc.status_code < 500:
+                    raise
+                if wait is None:
+                    raise FirewallBusy(f"busy after {attempt + 1} tries") from exc
+                logger.warning("The firewall's model is busy; asking again in %.0f s", wait)
+                await asyncio.sleep(self._wait_scale * wait)
+                continue
+            return checked(answer, sources)
+        raise AssertionError("unreachable")  # pragma: no cover
 
 
 ANSWER_SCHEMA: dict[str, Any] = {

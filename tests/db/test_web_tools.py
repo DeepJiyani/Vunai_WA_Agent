@@ -15,6 +15,7 @@ import pytest
 from app.agent.firewall import NOTE, SKIPPED_WHY, Firewall
 from app.agent.registry import RunView, ToolContext, ToolOutput, ToolRefused
 from app.agent.tools.web import FetchArgs, FetchPage, SearchArgs, WebAccess, WebSearch
+from app.core.exceptions import GeminiIntegrationError
 from app.db.repos import web as web_repo
 from app.integrations.fake_client import FAKE_MODEL, FakeClient
 from app.integrations.llm_limiter import LlmLimiter
@@ -126,7 +127,7 @@ async def make_rig(
     web = WebAccess(
         search=search,
         fetcher=fetcher,
-        firewall=Firewall(model, LlmLimiter(pool, {}), model=FAKE_MODEL),
+        firewall=Firewall(model, LlmLimiter(pool, {}), model=FAKE_MODEL, wait_scale=0),
         hash_key="k" * 32,
         monthly_limit=monthly_limit,
         user_daily_limit=user_daily_limit,
@@ -172,7 +173,9 @@ async def refused(call: Any) -> ToolRefused:
     return caught.value
 
 
-async def journal_web_calls(db: asyncpg.Connection, user_id: int, count: int) -> None:
+async def journal_web_calls(
+    db: asyncpg.Connection, user_id: int, count: int, status: str = "done"
+) -> None:
     run_id = await value(
         db,
         "INSERT INTO agent_runs (user_id, event_ids, status, finished_at) "
@@ -183,10 +186,11 @@ async def journal_web_calls(db: asyncpg.Connection, user_id: int, count: int) ->
         await db.execute(
             "INSERT INTO tool_calls (run_id, step, position, call_id, name, risk, idem_key, "
             "status, args_redacted) "
-            "VALUES ($1, $2, 0, 'c', 'web_search', 'READ', $3, 'done', '{}')",
+            "VALUES ($1, $2, 0, 'c', 'web_search', 'READ', $3, $4, '{}')",
             run_id,
             step,
             uuid4(),
+            status,
         )
 
 
@@ -479,3 +483,35 @@ async def test_the_daily_limit_counts_the_users_web_calls(
     assert len(rig.search.queries) == 1
     assert rig.fetcher.urls == []
     assert await web_repo.searches_in(db, month()) == 1
+
+
+async def test_failed_web_calls_do_not_use_up_the_day(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    # Seen on 11 December 2026: an overloaded model failed a row of searches.
+    rig = await make_rig(db, worker_pool, user_daily_limit=2)
+    rig.model.queue(WEATHER_ANSWER)
+    await journal_web_calls(db, rig.user_id, 5, status="failed")
+    await journal_web_calls(db, rig.user_id, 2)
+    await rig.search_for("weather Surat")
+    assert len(rig.search.queries) == 1
+
+
+async def test_a_busy_firewall_is_asked_again(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    rig = await make_rig(db, worker_pool)
+    rig.model.queue(GeminiIntegrationError("busy", status_code=503), WEATHER_ANSWER)
+    output = await rig.search_for("weather Surat")
+    assert len(rig.model.calls) == 2
+    assert "31" in json.dumps(output.payload)
+
+
+async def test_a_firewall_busy_three_times_is_refused_as_busy(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    rig = await make_rig(db, worker_pool)
+    rig.model.queue(*(GeminiIntegrationError("busy", status_code=503) for _ in range(3)))
+    error = await refused(rig.search_for("weather Surat"))
+    assert error.code == "web_busy"
+    assert len(rig.model.calls) == 3

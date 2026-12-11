@@ -95,7 +95,7 @@ async def test_a_200_message_conversation_stays_inside_the_budget(
         assert used <= BUDGET
 
     # Folds happened, each one building on the notes of the one before.
-    assert 2 <= len(model.folds) <= 6
+    assert 2 <= len(model.folds) <= 8
     assert "NOTES SO FAR\n(none yet)" in model.folds[0].messages[0].content
     assert "NOTES SO FAR\nNotes after fold 1." in model.folds[1].messages[0].content
     assert "User: message 1 " in model.folds[0].messages[0].content

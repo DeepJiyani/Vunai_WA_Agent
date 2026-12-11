@@ -22,7 +22,13 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from app.agent.firewall import Firewall, FirewallFailed, FirewallResult, OutsideText
+from app.agent.firewall import (
+    Firewall,
+    FirewallBusy,
+    FirewallFailed,
+    FirewallResult,
+    OutsideText,
+)
 from app.agent.registry import Tool, ToolContext, ToolOutput, ToolRefused
 from app.db.repos import web as web_repo
 from app.web.addresses import normalize_url
@@ -233,6 +239,12 @@ async def _read(
 ) -> FirewallResult:
     try:
         return await web.firewall.read(user_id=ctx.user_id, question=question, sources=sources)
+    except FirewallBusy as exc:
+        raise ToolRefused(
+            "web_busy",
+            "The web reader is busy right now. Don't search again in this turn: answer with "
+            "what you have, or tell the user to ask again in a minute.",
+        ) from exc
     except FirewallFailed as exc:
         raise ToolRefused(
             "unreadable", "The results could not be read. Nothing was found."

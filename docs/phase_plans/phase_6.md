@@ -315,7 +315,7 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 
 | | Change | Why |
 |---|---|---|
-| D11 | The chat budget goes from 10,500 to 12,500 input tokens (waiting for your approval) | The ten task tools add 1,583 tokens to every call (3,836 for all 23 declarations, Gemini's counter); without it the recent messages would get about 1,000 tokens |
+| D11 | The chat budget goes from 10,500 to 12,500 input tokens (approved 11 December) | The ten task tools add 1,685 tokens to every call (3,938 for all 23 declarations, Gemini's counter) and the task guidance about 380 to the fixed prompt (3,719); recent messages keep about 1,500 tokens |
 | D12 | User messages are answered before task runs, not after | A user waiting for an answer should not wait behind a background task; a task event waits for a turn with no message |
 | D13 | Reminder presses stay in `reminder_turn.py`; the new router comes after it | They already work and are tested; moving them gave nothing |
 | D14 | A code (OTP) is replaced by `[otp]` when the message is saved, not later in the turn | The code is never written to the chat history, not even for a moment |
@@ -324,3 +324,4 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 | D17 | A tool `answer_question` lets the agent record that a typed message answered a waiting question | Buttons and quotes are routed by code; a typed answer is the agent's call, and it must be journaled |
 | D18 | `cancel_task` is NOTE, not WRITE | In the first eval run, "forget silver, watch gold instead" needed an approval just to stop the bot's own work after a search. Cancelling touches only the bot's task notes, and the user is told |
 | D19 | A reply that used no tool may not give an amount the user or memory didn't give; the model is asked once to look it up or leave it out, else the fixed "couldn't reply" text goes | In the first eval run the model listed three hotels with prices without any search, all invented |
+| D20 | `complete_task` takes a required `reached`; `false` ends the task as failed ("goal not reached"), never done | On the final eval run the model closed two goals that were not met ("timetable not out yet", "petrol won't drop below 50") as done. The evidence rule checks that evidence exists, not that the goal was met |

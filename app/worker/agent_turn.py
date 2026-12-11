@@ -89,6 +89,7 @@ class FrozenPrompt:
     memory: str
     turn_hint: str
     history_overflowed: bool
+    facts: str = ""  # the user's stored facts only: what a search may not carry (Phase 5)
 
     def known_text(self) -> str:
         """What a reply may quote besides the tool results (the number check)."""
@@ -103,6 +104,7 @@ class FrozenPrompt:
             "memory": self.memory,
             "turn_hint": self.turn_hint,
             "history_overflowed": self.history_overflowed,
+            "facts": self.facts,
         }
 
     @classmethod
@@ -113,6 +115,7 @@ class FrozenPrompt:
             memory=data["memory"],
             turn_hint=data["turn_hint"],
             history_overflowed=data["history_overflowed"],
+            facts=data.get("facts", ""),
         )
 
 
@@ -198,7 +201,9 @@ async def model_reply(
             now=deps.now().astimezone(ZoneInfo(user.timezone)),
             timezone=user.timezone,
             user_text=typed,
-            private_text="\n".join(filter(None, [prompt.memory, user.phone])),
+            # Only the stored facts: the summaries and headings of the memory block hold
+            # common words ("cricket", "match"), which blocked ordinary searches.
+            private_text="\n".join(filter(None, [prompt.facts, user.phone])),
             earlier_text="\n".join(m.content for m in prompt.history[-6:] if m.role == "user"),
             task_id=task_id,
         ),
@@ -284,6 +289,7 @@ async def _build_prompt(
     )
     return FrozenPrompt(
         now=now,
+        facts="\n".join([*recalled.profile, *recalled.memories]),
         history=list(built.history),
         memory=built.memory_block,
         turn_hint=notes,
@@ -318,6 +324,7 @@ async def build_wake_prompt(
     )
     return FrozenPrompt(
         now=now,
+        facts="\n".join([*recalled.profile, *recalled.memories]),
         history=[*built.history, ChatMessage("user", wake)],
         memory=built.memory_block,
         turn_hint=open_tasks or "",

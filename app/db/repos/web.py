@@ -80,13 +80,15 @@ async def searches_in(conn: Connection, month: date) -> int:
 
 
 async def web_calls_since(conn: Connection, user_id: int, since: datetime) -> int:
-    """The user's web calls (search and fetch) since ``since``, from the journal; a call
-    refused before it ran does not count."""
+    """The user's web calls (search and fetch) since ``since``, from the journal: the
+    ones that worked, and the ones still running (this one among them). A failed call
+    gave the user nothing and does not count (seen on 11 December 2026: an overloaded
+    model failed a run of searches and used up the user's day)."""
     value = await conn.fetchval(
         """
         SELECT count(*) FROM tool_calls c JOIN agent_runs r ON r.id = c.run_id
         WHERE r.user_id = $1 AND c.name = ANY($2::text[]) AND c.created_at >= $3
-          AND c.status <> 'rejected'
+          AND c.status IN ('pending', 'started', 'done', 'unknown')
         """,
         user_id,
         list(WEB_TOOLS),

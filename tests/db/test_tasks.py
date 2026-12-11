@@ -141,7 +141,15 @@ async def test_a_task_is_created_and_wakes_for_its_follow_up(
         fake_tool_turn(("step_done", {"task": 1, "n": 1, "evidence": "11,950 on example.com"})),
         fake_tool_turn(("step_done", {"task": 1, "n": 2, "evidence": "told"})),
         fake_tool_turn(
-            ("complete_task", {"task": 1, "result": "Gold is 11,950", "evidence": ["example.com"]})
+            (
+                "complete_task",
+                {
+                    "task": 1,
+                    "reached": True,
+                    "result": "Gold is 11,950",
+                    "evidence": ["example.com"],
+                },
+            )
         ),
         "Gold is now below 12000.",
     )
@@ -162,7 +170,9 @@ async def test_completion_without_evidence_is_refused(
     rig = Rig(db, worker_pool)
     rig.model.queue(
         fake_tool_turn(CREATE),
-        fake_tool_turn(("complete_task", {"task": 1, "result": "done", "evidence": []})),
+        fake_tool_turn(
+            ("complete_task", {"task": 1, "reached": True, "result": "done", "evidence": []})
+        ),
         "Working on it.",
     )
     await rig.says("gold no bhav check karje")
@@ -170,6 +180,28 @@ async def test_completion_without_evidence_is_refused(
     assert await value(db, "SELECT status FROM tasks") == "active"
     refused = await value(db, "SELECT error_code FROM tool_calls WHERE name = 'complete_task'")
     assert refused == "no_evidence"
+
+
+async def test_a_goal_not_reached_ends_failed_never_done(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    rig = Rig(db, worker_pool)
+    rig.model.queue(
+        fake_tool_turn(CREATE),
+        fake_tool_turn(
+            (
+                "complete_task",
+                {"task": 1, "reached": False, "result": "It won't drop", "evidence": []},
+            )
+        ),
+        "It won't drop that low.",
+    )
+    await rig.says("gold no bhav check karje")
+    await rig.turn(user.id)
+    row = await db.fetchrow("SELECT status, fail_reason FROM tasks")
+    assert row is not None
+    assert (row["status"], row["fail_reason"]) == ("failed", "goal not reached")
 
 
 async def test_a_question_waits_and_a_press_wakes_the_task(
@@ -475,7 +507,10 @@ async def test_a_task_result_outside_the_window_is_held_with_one_update_template
         fake_tool_turn(("step_done", {"task": 1, "n": 1, "evidence": "11,950 example.com"})),
         fake_tool_turn(("skip_step", {"task": 1, "n": 2, "why": "told in the result"})),
         fake_tool_turn(
-            ("complete_task", {"task": 1, "result": "11,950", "evidence": ["example.com"]})
+            (
+                "complete_task",
+                {"task": 1, "reached": True, "result": "11,950", "evidence": ["example.com"]},
+            )
         ),
         "Gold is below 12000 now.",
     )

@@ -123,7 +123,7 @@ async def test_web_calls_since_counts_the_users_web_calls(db: asyncpg.Connection
     since = datetime.now(UTC) - timedelta(hours=1)
 
     await tool_call(db, run, "web_search")
-    await tool_call(db, run, "fetch_page", status="failed")
+    await tool_call(db, run, "fetch_page", status="failed")  # gave the user nothing
     await tool_call(db, run, "web_search", status="pending")
     await tool_call(db, run, "web_search", status="rejected")  # refused before it ran
     await tool_call(db, run, "remember")  # not a web call
@@ -131,7 +131,7 @@ async def test_web_calls_since_counts_the_users_web_calls(db: asyncpg.Connection
     await tool_call(db, other_run, "web_search")
     await tool_call(db, other_run, "fetch_page")
 
-    assert await web.web_calls_since(db, user.id, since) == 3
+    assert await web.web_calls_since(db, user.id, since) == 2
     assert await web.web_calls_since(db, other.id, since) == 2
-    assert await web.web_calls_since(db, user.id, since - timedelta(hours=1)) == 4
+    assert await web.web_calls_since(db, user.id, since - timedelta(hours=1)) == 3
     assert await web.web_calls_since(db, user.id, datetime.now(UTC) + timedelta(minutes=1)) == 0

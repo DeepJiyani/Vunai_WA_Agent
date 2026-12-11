@@ -6,9 +6,9 @@ Usage:
     python -m scripts.templates --submit reminder_check_v1        # asks Meta to review it
 
 Submitting changes the WhatsApp Business account, so it is run only when you say so.
-The wording comes from ``app/reminders/texts.py``, the same texts the bot sends inside
-the 24-hour window, so the template and the in-window message always agree. The access
-token is read from .env and never printed.
+The wording comes from ``app/reminders/texts.py`` and ``app/tasks/texts.py``, the
+same texts the bot sends inside the 24-hour window, so the template and the in-window
+message always agree. The access token is read from .env and never printed.
 """
 
 import argparse
@@ -20,6 +20,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.reminders.texts import TEXTS
+from app.tasks.texts import TEXTS as TASK_TEXTS
 from scripts._console import use_utf8_console
 
 LANGUAGES = ("en", "gu", "hi")
@@ -47,7 +48,17 @@ def reminder_check(language: str) -> dict[str, Any]:
     }
 
 
-TEMPLATES = {"reminder_check_v1": reminder_check}
+def update_notice(language: str) -> dict[str, Any]:
+    """``update_v2``: a task's result waits; sent only outside the 24-hour window."""
+    return {
+        "name": "update_v2",
+        "language": language,
+        "category": "UTILITY",
+        "components": [{"type": "BODY", "text": TASK_TEXTS["update_notice"][language]}],  # type: ignore[index]
+    }
+
+
+TEMPLATES = {"reminder_check_v1": reminder_check, "update_v2": update_notice}
 
 
 def endpoint() -> tuple[str, dict[str, str]]:

@@ -80,6 +80,12 @@ NUMBERS_NOTE = (
     "user's messages give. Write your reply again, and take every time, amount, ID and "
     "figure only from the tool results above."
 )
+# At most this many web calls (searches and pages) in one run (seen on 11 December 2026:
+# with searches failing, the model tried six times and the run hit its step limit).
+MAX_WEB_CALLS = 3
+WEB_LIMIT_NOTE = (
+    "No more web calls in this turn. Answer now with what you found, or say you couldn't find it."
+)
 PRICES_NOTE = (
     "Your last reply gave the amounts {values} without any tool result behind them. "
     "Prices and amounts change: look them up with a tool first, or write your reply "
@@ -217,10 +223,13 @@ class AgentLoop:
             crash_points.reached("after_tool_request")
             calls: list[NewCall] = []
             tainted = self._tainted_before(None)
+            web_calls = self._web_calls_so_far()
             for call in result.tool_calls:  # in the order asked: a WRITE after a search is refused
-                checked = self._check(call, tainted=tainted)
+                checked = self._check(call, tainted=tainted, web_calls=web_calls)
                 calls.append(checked)
-                tainted = tainted or (checked.refused is None and self._untrusted(call.name))
+                if checked.refused is None and self._untrusted(call.name):
+                    tainted = True
+                    web_calls += 1
             step = await self._journal.add_step(result.model_turn, calls, work_ms=spent)
             crash_points.reached("after_journal")
             self._steps.append(step)
@@ -228,10 +237,11 @@ class AgentLoop:
 
     # -- one model turn's calls ------------------------------------------------------
 
-    def _check(self, call: ToolCall, *, tainted: bool = False) -> NewCall:
+    def _check(self, call: ToolCall, *, tainted: bool = False, web_calls: int = 0) -> NewCall:
         """Code's checks before a call is written down: it exists, its arguments fit,
-        and the policy allows it (``tainted``: outside content was read before it). A
-        refused call is written down as rejected."""
+        the run has web calls left (``web_calls``: made so far), and the policy allows it
+        (``tainted``: outside content was read before it). A refused call is written down
+        as rejected."""
         key = uuid4()
         tool = self._registry.get(call.name)
         if tool is None:
@@ -245,6 +255,9 @@ class AgentLoop:
         except ValidationError as exc:
             refused = Outcome.error("rejected", "invalid_arguments", invalid_arguments(exc))
             return NewCall(call, tool.risk, key, {}, refused)
+        if tool.untrusted_output and web_calls >= MAX_WEB_CALLS:
+            refused = Outcome.error("rejected", "web_turn_limit", WEB_LIMIT_NOTE)
+            return NewCall(call, tool.risk, key, tool.redact(args), refused)
         verdict = policy.check(tool, tainted=tainted, approvals=self._approvals)
         if verdict.approval and len(self._proposals()) >= MAX_PROPOSALS:
             refused = Outcome.error(
@@ -477,6 +490,15 @@ class AgentLoop:
         return f"{text}\n\n({', '.join(values)})"
 
     # -- outside content (Phase 5) -------------------------------------------------------
+
+    def _web_calls_so_far(self) -> int:
+        """The run's web calls that were not refused, failed ones included."""
+        return sum(
+            1
+            for s in self._steps
+            for c in s.calls
+            if c.status != "rejected" and self._untrusted(c.call.name)
+        )
 
     def _untrusted(self, name: str) -> bool:
         tool = self._registry.get(name)

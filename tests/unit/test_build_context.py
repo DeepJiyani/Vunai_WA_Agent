@@ -189,9 +189,9 @@ def test_each_memory_part_stays_inside_its_limit() -> None:
     assert profile.count("\n") < memories.count("\n")  # the larger part holds more facts
 
     # With every memory part full, the recent messages still get more than the 1,500
-    # tokens the Phase 3 plan set as the floor (about 1,900).
+    # tokens the Phase 3 plan set as the floor (about 1,670 at 12,500, Phase 6).
     assert built.estimated_tokens <= BUDGET
-    assert history_tokens(built) > 1800
+    assert history_tokens(built) > 1600
 
 
 def test_a_fact_that_no_longer_fits_is_skipped_and_a_shorter_one_is_kept() -> None:
@@ -201,7 +201,7 @@ def test_a_fact_that_no_longer_fits_is_skipped_and_a_shorter_one_is_kept() -> No
 
 
 def test_the_fixed_prompt_is_still_the_size_that_was_measured() -> None:
-    """Gemini counted 3,684 tokens (estimate 5,575; 11 December 2026, Phase 6). If the
+    """Gemini counted 3,719 tokens (estimate 5,631; 11 December 2026, Phase 6). If the
     prompt grows, measure again
     (scripts/calibrate_tokens.py explains how) and raise FIXED_PROMPT_TOKENS."""
     fixed = BUNDLE.render(NOW, "").fixed

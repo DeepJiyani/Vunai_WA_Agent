@@ -362,6 +362,10 @@ class FollowUp(Tool[FollowUpArgs]):
 
 class CompleteArgs(BaseModel):
     task: int = Field(description=TASK_ID)
+    reached: bool = Field(
+        description="True only if the goal's done condition is met now. False if it was "
+        "not met and won't be (the task then ends as failed, never as done)."
+    )
     result: str = Field(
         description="What was found or done, for the user.", min_length=1, max_length=1000
     )
@@ -375,9 +379,10 @@ class CompleteArgs(BaseModel):
 class CompleteTask(Tool[CompleteArgs]):
     name = "complete_task"
     description = (
-        "Close a task when its goal is reached, with the result and the evidence. Every "
-        "step must be done or skipped first. If the goal cannot be reached, say so in the "
-        "reply and cancel the task instead."
+        "End a task with the result and the evidence. reached=true only when the done "
+        "condition is met now (every step must be done or skipped first). If the goal is "
+        "not met and cannot be, end it with reached=false and say so in the reply. If it is "
+        "not met yet but may be later, don't end it: schedule a follow_up."
     )
     args = CompleteArgs
     risk = "NOTE"
@@ -385,10 +390,28 @@ class CompleteTask(Tool[CompleteArgs]):
     timeout_s = 5.0
 
     def redact(self, args: CompleteArgs) -> dict[str, Any]:
-        return {"task": args.task, "evidence": len(args.evidence)}
+        return {"task": args.task, "reached": args.reached, "evidence": len(args.evidence)}
 
     async def apply(self, conn: Connection, ctx: ToolContext, args: CompleteArgs) -> ToolOutput:
         task = await _open_task(conn, ctx, args.task)
+        if not args.reached:
+            # Seen on 11 December 2026: "petrol won't drop below 50" closed as done. A goal
+            # that is not met ends failed, whatever the evidence.
+            try:
+                await ops.close(
+                    conn,
+                    task,
+                    "failed",
+                    result=args.result,
+                    evidence=list(args.evidence),
+                    fail_reason="goal not reached",
+                )
+            except IllegalChange as error:
+                raise ToolRefused("illegal_change", f"{error}; nothing changed.") from error
+            return ToolOutput(
+                payload={"task": task.id, "done": False, "ended": "goal not reached"},
+                digest_line=f"Task {task.id} ended, goal not reached: {args.result[:120]}",
+            )
         problem = evidence_problem(list(args.evidence), await tasks.steps(conn, task.id))
         if problem is not None:
             raise ToolRefused("no_evidence", problem)

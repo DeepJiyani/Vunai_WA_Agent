@@ -257,3 +257,19 @@ async def test_a_figure_the_source_gives_goes_out_after_the_rewrite() -> None:
     )
     result = await rig.run()
     assert result.text == f"Petrol is 94.72 rupees today. {RESULT_URL}"
+
+
+async def test_a_fourth_web_call_in_a_run_is_refused() -> None:
+    # Seen on 11 December 2026: with searches failing, the model tried six times.
+    rig = Rig(
+        fake_tool_turn(_search("a")),
+        fake_tool_turn(_search("b"), _search("c"), _search("d")),
+        f"Petrol is ₹94.72 a litre today. {RESULT_URL}",
+    )
+    await rig.run()
+    assert [c[1:] for c in rig.calls()] == [
+        ("done", None),
+        ("done", None),
+        ("done", None),
+        ("rejected", "web_turn_limit"),
+    ]
