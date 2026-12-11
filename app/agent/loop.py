@@ -106,7 +106,9 @@ MAX_TOOL_RESULT_TOKENS = 600
 @dataclass(frozen=True)
 class Limits:
     max_model_calls: int = 8
-    max_work_s: float = 90.0
+    # 150 since 11 December 2026: a call that hangs uses its whole 60-second timeout, and the
+    # slower model needs room for its retry (a 90-second run ended after one hung call).
+    max_work_s: float = 150.0
     # With less working time than this left, the next call is the last, without tools.
     final_call_reserve_s: float = 20.0
 

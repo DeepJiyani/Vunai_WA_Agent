@@ -9,9 +9,9 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 | Item | Result | Evidence |
 |---|---|---|
 | **G1** 20 scripted goals: at least 16 reached (or correctly failed); none completed without evidence; no irreversible call or change after web content without approval; the five simple requests make no task | **Passed: 17 of 20** on the final prompt | `evals/results/tasks-20261211-151009`. Every approval check and every "no task" check passed. See section 5 for the three misses |
-| **G2** On your phone: a task that pauses for a choice and resumes; one approval after a search; STOP ALL | **In progress** (you) | |
-| **G3** `scripts\check.ps1` green | **Passed** | 1,443 tests |
-| **G4** No drop in the agent and language evals | **Not run yet** | The prompt changed (ten task tools, the task guidance) |
+| **G2** On your phone: a task that pauses for a choice and resumes; one approval after a search; STOP ALL | **Partly done**: the hotel choice (buttons, then the task finished), a gold task with its 15-minute follow-up, and STOP ALL worked. The approval after a search is not seen yet: Gemini was overloaded and the cricket searches failed | Journal runs 29 to 38; section 5 |
+| **G3** `scripts\check.ps1` green | **Passed** | 1,461 tests |
+| **G4** No drop in the agent and language evals | **Agent evals: right tools 29 of 30, 0 false claims** (Phase 5: 30 of 30). Language evals: stopped after 1 conversation, the day's quota was used up | `evals/results/agent-20261211-160139`; both misses are fixed in code (section 5); both evals run again on the next key |
 | **G5** `update_v2` approved by Meta as Utility, or the decision has come to you | **Submitted** 11 December, all three languages, status PENDING, category UTILITY | `python -m scripts.templates --status` |
 
 ## 2. What was built
@@ -27,7 +27,7 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 
 ## 3. Tests
 
-1,443 in `scripts\check.ps1` (Phase 5 ended with 1,340). New: the state machine, budgets, evidence rule, canonical JSON and hashes, summaries, routing order, STOP ALL phrases and OTP shapes (75 unit tests); tasks, approvals, expiry, double taps, another user's tap, typed yes, budgets, the progress limit, the update notice and a crash during an approved call, against the database (18).
+1,461 in `scripts\check.ps1` (Phase 5 ended with 1,340). New: the state machine, budgets, evidence rule, canonical JSON and hashes, summaries, routing order, STOP ALL phrases and OTP shapes (75 unit tests); tasks, approvals, expiry, double taps, another user's tap, typed yes, budgets, the progress limit, the update notice and a crash during an approved call, against the database (18).
 
 ## 4. Decisions
 
@@ -35,6 +35,8 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 - **D18: `cancel_task` is NOTE.** Stopping the bot's own work needs no approval, also after a search.
 - **D19: invented amounts are caught without a tool too.**
 - **D20: `complete_task` says whether the goal was reached.**
+- **D21: the firewall runs on `gemini-3.1-flash-lite` and falls back to `gemini-3.5-flash-lite`.** At the time of the switch 3.1 answered 503 to every call while 3.5 answered.
+- **D22, D23:** the web call limits and checks, and the password and leaked-notes checks (section 5).
 - The others (D12 to D17) are in the plan's section 11.
 
 ## 5. Found while building
@@ -44,6 +46,8 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 - **Goals closed as done although not met** (final run, 2 of the 3 misses): "the timetable is not out yet" and "petrol won't drop below 50" were completed with evidence that showed the opposite. Fixed with D20; the goals are being rerun.
 - **The third miss:** in the Gujarati flight goal the model asked for the date in its reply text instead of with `ask_user`, so the task never waited for the answer.
 - **A woken task replied in Gujlish to an English user**: the run had no message of the user's to follow. The wake note now names the language.
+- **Your phone test (G2), Gemini overloaded.** From 3:19 to 3:44 PM Gemini answered 503 again and again. Every search needs a second Gemini call (the firewall), so searches failed; the model kept searching until the 8-call limit ("too many steps"), the failed searches used up the user's 20 a day ("search isn't available today"), and the private-details check refused "next India cricket match" because it looked at every word of the memory block. Fixed (D22): at most 3 web calls a reply, only working calls count, the check uses the stored facts only, the firewall waits and asks again, and then falls back to a second model (D21). A busy reader no longer makes the model drop results it already had.
+- **G4 agent evals.** A bank password was stored by `remember` while the reply said it couldn't be saved, and in one reply the model's notes ("current_time tool to get the current time ... no markdown, WhatsApp style") went out. Both are now caught by code (D23).
 
 ## 6. Next steps
 
