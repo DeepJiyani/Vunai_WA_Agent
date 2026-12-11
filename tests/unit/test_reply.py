@@ -51,6 +51,7 @@ async def test_a_normal_reply_is_cleaned_and_described() -> None:
         "The user wants me to forget something about a daughter, but I have none.",
         "The user's asking for the time.\nIt is 9:30.",
         "Language: Hinglish. No tool is needed. Maine save kar liya",
+        "Gujlish (romanized Gujarati).\nPlain text, no markdown, WhatsApp style.\nAtyare 4 vagya",
     ],
 )
 async def test_the_models_notes_instead_of_a_reply_are_unusable(leaked: str) -> None:
@@ -79,6 +80,21 @@ async def test_a_tool_call_written_as_text_is_unusable(written: str) -> None:
             tools=(spec,),
         )
     assert failure.value.kind == "tool_text"
+
+
+async def test_a_reply_naming_a_tool_is_the_models_notes() -> None:
+    """Seen in the agent evals on 11 December 2026: "current_time tool to get the time"."""
+    spec = ToolSpec("current_time", "The time.", {"type": "object", "properties": {}})
+    with pytest.raises(ReplyFailure) as failure:
+        await generate_reply(
+            FakeClient(["current_time tool to get the current time. Atyare 4:02 vagya che."]),
+            load_prompt("gemini", "m"),
+            HISTORY,
+            now=NOW,
+            turn_hint="HINT",
+            tools=(spec,),
+        )
+    assert failure.value.kind == "reasoning"
 
 
 async def test_a_tool_name_in_plain_words_is_fine() -> None:

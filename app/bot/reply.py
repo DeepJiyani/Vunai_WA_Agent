@@ -30,9 +30,21 @@ from app.integrations.base import (
 # ..."), seen with tools declared on 9 December 2026. A reply never speaks of "the user".
 _REASONING = re.compile(
     r"\bthe user(?:'s)? (?:wants|wanted|asks|asked|asking|is asking|trying|says|said|"
-    r"wrote|has|seems|is|might|would|requests|requested|needs)\b|\bno tool is needed\b",
+    r"wrote|has|seems|is|might|would|requests|requested|needs)\b|\bno tool is needed\b"
+    # The prompt's own style rules repeated as notes (11 December 2026: "Gujlish (romanized
+    # Gujarati). Plain text, no markdown, WhatsApp style." went out as a reply).
+    r"|\bno markdown\b|\bwhatsapp style\b|\bromanized (?:gujarati|hindi)\b",
     re.IGNORECASE,
 )
+
+
+def _names_a_tool(text: str, tools: Sequence[ToolSpec]) -> bool:
+    """Whether the reply names one of the declared tools ("current_time tool to get the
+    time"): the model's notes, never something said to the user. Only names with an
+    underscore: "remember" and "forget" are ordinary words."""
+    return any(
+        re.search(rf"\b{re.escape(tool.name)}\b", text) for tool in tools if "_" in tool.name
+    )
 
 
 def _writes_a_call(text: str, tools: Sequence[ToolSpec]) -> bool:
@@ -129,6 +141,8 @@ async def generate_reply(
         problem = "reasoning"
     if problem is None and tools and _writes_a_call(text, tools):
         problem = "tool_text"
+    if problem is None and tools and _names_a_tool(text, tools):
+        problem = "reasoning"
     if problem:
         raise ReplyFailure(problem, result)
     return BotReply(

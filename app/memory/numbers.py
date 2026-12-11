@@ -29,3 +29,19 @@ def remove_long_numbers(text: str) -> str:
 
 def has_long_number(text: str) -> bool:
     return remove_long_numbers(text) != text
+
+
+# A secret by name: a password, PIN, OTP or CVV, also in Hindi and Gujarati (11 December
+# 2026: "Bank password hunter2024" was saved; it has no long number). "pin code" is a
+# postal code, not a secret.
+_SECRET = re.compile(
+    r"\b(?:pass ?words?|passcodes?|passwd|pwd|otp|cvv|mpin|upi ?pin|atm ?pin)\b"
+    r"|\bpin\b(?!\s*-?\s*code)"
+    r"|पासवर्ड|ओटीपी|પાસવર્ડ|ઓટીપી",
+    re.IGNORECASE,
+)
+
+
+def names_a_secret(text: str) -> bool:
+    """Whether ``text`` speaks of a password, PIN, OTP or CVV."""
+    return _SECRET.search(text) is not None

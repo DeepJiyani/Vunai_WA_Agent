@@ -22,7 +22,7 @@ from app.memory.extractor import (
     fact_key,
     is_english_note,
 )
-from app.memory.numbers import has_long_number
+from app.memory.numbers import has_long_number, names_a_secret
 
 MAX_LISTED = 30  # facts list_known shows, the most important first: one result's size cap
 MAX_FOUND = 8  # facts one search returns
@@ -74,6 +74,11 @@ class Remember(Tool[RememberArgs]):
         if has_long_number(text):
             raise ToolRefused(
                 "long_number", "Not saved: notes may not hold long numbers. Nothing was saved."
+            )
+        if names_a_secret(text):
+            raise ToolRefused(
+                "secret",
+                "Not saved: passwords, PINs, OTPs and CVVs are never saved. Tell the user so.",
             )
         if not is_english_note(text):
             raise ToolRefused(

@@ -18,7 +18,7 @@ from app.core.logging import get_logger
 from app.db.repos.memories import KINDS, Memory, MemoryKind
 from app.integrations.base import BaseAIClient
 from app.memory.json_call import UnusableAnswer, ask_json_value
-from app.memory.numbers import has_long_number
+from app.memory.numbers import has_long_number, names_a_secret
 from app.memory.summarizer import written_date
 
 logger = get_logger("memory.extractor")
@@ -163,6 +163,8 @@ def check_changes(
             reason = "too long"
         elif has_long_number(text):
             reason = "long number"
+        elif names_a_secret(text):
+            reason = "a secret"
         elif not is_english_note(text):
             reason = "not an English note"
         elif fact_key(text) in deleted:
