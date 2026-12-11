@@ -302,6 +302,9 @@ Each step ends with `scripts\check.ps1` green and one local commit.
 | D17 | Without `REMINDER_CHECK_TEMPLATE`, a silent repeat stops at once instead of asking | The risk table's fallback, built as a setting: the question is sent only with an approved template the owner chose |
 | D18 | `reminder_check_v1` came back approved but re-classed as Marketing; it is not used until the owner decides | The risk table: the choice comes to the owner before anything is sent with it |
 | | The soak's two silent users wrote 25 hours before the start (their reminders, too, were set then) | So the silence rule is reached at about 47 hours and settled within the 72-hour run |
+| D19 | `REMINDER_CHECK_TEMPLATE` is switched on although Meta classed `reminder_check_v1` as Marketing | The owner's decision of 11 December ("use reminder_check_v1 for now, we can modify it later"); each question after 3 silent days costs a marketing fee |
+| D20 | A snooze reopens a one-off reminder for the new time (`firing.snooze`); a repeat keeps its series and gets one extra occurrence | G6 phone test, 11 December: a snoozed reminder came on time but "what reminders do I have?" said none, because the one-off stayed finished and so could not be listed or cancelled |
+| D21 | `set_reminder` counts the user's own messages just before the turn as heard (`ToolContext.earlier_text`) | G6: after "check the weather and remind me at 8 AM" the bot asks to confirm; the "yes, set that reminder" had no time of its own and was refused four times |
 
 ## 10. Done when (the gate)
 

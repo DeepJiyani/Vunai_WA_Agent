@@ -235,3 +235,25 @@ async def test_a_restarted_run_is_still_tainted() -> None:
     await again.run()
     assert again.save.saved == []
     assert again.calls()[-1] == ("save", "rejected", "outside_content_read")
+
+
+async def test_a_figure_from_nowhere_twice_is_never_sent() -> None:
+    """11 December 2026: "diesel 87.60 rupees" twice, with no source giving it."""
+    rig = Rig(
+        fake_tool_turn(_search()),
+        f"Petrol is about 87.60 rupees today. {RESULT_URL}",
+        f"Petrol is about 87.60 rupees today. {RESULT_URL}",
+    )
+    result = await rig.run()
+    assert "87.60" not in result.text
+    assert result.from_model is False
+
+
+async def test_a_figure_the_source_gives_goes_out_after_the_rewrite() -> None:
+    rig = Rig(
+        fake_tool_turn(_search()),
+        f"Petrol is about 87.60 rupees today. {RESULT_URL}",
+        f"Petrol is 94.72 rupees today. {RESULT_URL}",
+    )
+    result = await rig.run()
+    assert result.text == f"Petrol is 94.72 rupees today. {RESULT_URL}"

@@ -393,14 +393,27 @@ class AgentLoop:
         ``set_reminder`` had failed, twice in a row).
         """
         done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
-        if not claims.false_claims(text, done):
+        made_up = self._read_outside() and bool(self._web_figures_from_nowhere(text))
+        if not claims.false_claims(text, done) and not made_up:
             return self._finished(status, self._sourced(self._corrected(text)), from_model=True)
-        logger.warning("The reply still claimed an action no tool did; a fixed text instead")
+        if made_up:
+            # A figure about the world that no source gives is worse than no answer (seen
+            # twice on 11 December: a diesel price in no source, after the rewrite too).
+            logger.warning("A web reply still had a figure from nowhere; a fixed text instead")
+        else:
+            logger.warning("The reply still claimed an action no tool did; a fixed text instead")
         unfinished = self._finished(status, "", from_model=False)
         text = with_report(
             fallback_text("model_failure", self._language), unfinished.reports, self._language
         )
         return dataclasses.replace(unfinished, text=text)
+
+    def _web_figures_from_nowhere(self, text: str) -> list[number_check.Value]:
+        """The amounts and figures of a web reply that no source gives (times and IDs
+        are left to the usual check, which appends the tools' own values)."""
+        sources_ = self._sources()
+        wrong = [v for v in number_check.unsupported(text, sources_) if v.kind == "amount"]
+        return wrong + number_check.unsupported_plain(text, sources_, wrong)
 
     def _can_ask_again(self) -> bool:
         return self._model_calls < self._limits.max_model_calls and self._time_left() > 0
