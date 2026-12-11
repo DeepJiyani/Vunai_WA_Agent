@@ -242,6 +242,7 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     for number, draft_id in enumerate(drafts):
         sent = await outbox.send(draft_id)
         status = sent if number == 0 else status
+    await outbox.send_due()  # what a tool drafted itself, such as a link (Phase 7)
     logger.info(
         "User %s: %s to %s message(s), %s, %.1f s",
         user.id,

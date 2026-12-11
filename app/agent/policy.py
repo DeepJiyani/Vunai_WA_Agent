@@ -43,8 +43,8 @@ NEEDS_APPROVAL = Verdict(
 OUTSIDE_CONTENT_READ = Verdict(
     allowed=False,
     code="outside_content_read",
-    detail="Not done: this turn has read web content, and after that no change may be "
-    "made in the same turn. Tell the user what you found, and that you will do this if "
+    detail="Not done: this turn has read web or email content, and after that this may "
+    "not be done in the same turn. Tell the user what you found, and that you will do this if "
     "they ask again in their next message.",
 )
 
@@ -53,6 +53,8 @@ def check(tool: Tool, *, tainted: bool = False, approvals: bool = False) -> Verd
     """Whether a call of ``tool`` may run now; ``tainted``: the run has read outside
     content, or asked for it earlier in the same model turn; ``approvals``: the run
     can hand a call to the user to approve."""
+    if tainted and tool.never_after_outside:  # e.g. a link to the vault's pages (Phase 7)
+        return OUTSIDE_CONTENT_READ
     if tool.risk == "IRREVERSIBLE":
         return APPROVAL if approvals else NEEDS_APPROVAL
     if tainted and tool.risk == "WRITE":

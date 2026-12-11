@@ -82,7 +82,7 @@ def turn_deps(pool: asyncpg.Pool, whatsapp: WhatsApp, model: BaseAIClient) -> Tu
         model=model,
         limiter=embedder.limiter,
         bundle=load_prompt("gemini", model=FAKE_MODEL),
-        context_token_budget=11500,
+        context_token_budget=14000,
         utility_model=FAKE_MODEL,
         embedder=embedder,
         data_hash_key=DATA_HASH_KEY,

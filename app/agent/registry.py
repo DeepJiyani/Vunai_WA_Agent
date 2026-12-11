@@ -148,6 +148,7 @@ class Tool(ABC, Generic[Args]):
     timeout_s: ClassVar[float] = 10.0
     untrusted_output: ClassVar[bool] = False  # its output comes from outside (Phase 5)
     transactional: ClassVar[bool] = False  # a WRITE that lands in our database
+    never_after_outside: ClassVar[bool] = False  # refused, not approved, after outside content
 
     def redact(self, args: Args) -> dict[str, Any]:
         """What the journal may keep of the arguments. By default nothing."""
