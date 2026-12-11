@@ -226,7 +226,12 @@ def _schema(args: type[BaseModel]) -> dict[str, Any]:
 
     def strip(node: Any) -> Any:
         if isinstance(node, dict):
-            return {k: strip(v) for k, v in node.items() if k != "title"}
+            return {
+                # "properties" maps argument names, which may well be "title" themselves
+                k: {name: strip(s) for name, s in v.items()} if k == "properties" else strip(v)
+                for k, v in node.items()
+                if k != "title"
+            }
         if isinstance(node, list):
             return [strip(v) for v in node]
         return node

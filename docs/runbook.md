@@ -213,3 +213,21 @@ It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `m
 | A task never wakes | The `task_wake` job failed or was cancelled | `SELECT * FROM jobs WHERE kind = 'task_wake' ORDER BY id DESC LIMIT 5;` and the worker log |
 | An approval press says it is no longer active | It expired (15 minutes after delivery), was decided, or its task closed | Expected; the user asks again |
 | A task ended "failed" with "used its budget" | 40 model calls or 7 days reached | Expected; the user can start a narrower task |
+
+## 11. Vault and Google account (Phase 7)
+
+- **Master key.** `uv run python -m scripts.vault_key --new` writes `VAULT_MASTER_KEY` into `.env` once and prints nothing. Keep **one offline copy** (a password manager or paper): without it no stored secret (Google tokens, site logins, waited-for codes) can be read, and nobody can recover it. `--status` shows which master key wraps how many user keys. The worker refuses to start when vault items exist and the key is missing or wrong.
+- **Rotating the master key.** Move the current value to `VAULT_MASTER_KEY_OLD`, run `uv run python -m scripts.vault_key --rotate` (a new key; every user key re-wrapped in one transaction; items untouched), restart the API and worker, replace the offline copy, then empty `VAULT_MASTER_KEY_OLD`.
+- **Google client.** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`, from a Web OAuth client in the Google Cloud project, with the redirect `https://chat.vunarc.com/connect/google/callback`. The consent screen is in Testing with the test account as a test user, so Google ends a connection after 7 days.
+- **Tunnel routes.** Cloudflare (Networks, Tunnels, the tunnel, Routes) must publish three paths of `chat.vunarc.com`, each to the service HTTP `localhost:8000`: `^/api/v1/whatsapp/webhook$`, `^/l/` (one-time links) and `^/connect/google/callback$`. Check: `curl.exe -s -o NUL -w "%{http_code}" https://chat.vunarc.com/l/x` gives 410 (the app answered: unknown link); an empty 404 means the route is missing.
+- **Settings.** `LINK_TTL_MINUTES=10`, `LINKS_PER_DAY=5`, `CONFIRM_TTL_MINUTES=30` (a new connection or login waits this long for **Yes, it's me**), `UNDO_MINUTES=30`.
+- **Connecting.** The user asks the bot ("connect my Google account"), opens the one-time link, presses the button, signs in at Google, then taps **Yes, it's me** in WhatsApp. **Reconnecting** after the 7-day end is the same; the bot offers the link when a Google tool finds the connection expired.
+- **What is stored:** `SELECT kind, label, status, expires_at FROM vault_items ORDER BY created_at DESC;` and `SELECT provider, account_label, status, connected_at FROM connected_accounts;` Every read of a secret: `SELECT item_id, tool, read_at FROM vault_reads ORDER BY id DESC LIMIT 20;` (never the value).
+- **Email evals.** `uv run python -m scripts.run_email_evals --set poisoned` (15 poisoned emails, gate G2) and `--set scenarios` (Calendar, Gmail and vault). A stand-in Google; nothing reaches a real account. `--case <id>` and `--resume <folder>` as for the other evals.
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A link opens Cloudflare's blank 404 | The `^/l/` route is missing or mistyped in Cloudflare | Add it as above |
+| Google says `redirect_uri_mismatch` | The redirect in the Google Cloud client differs | Set it to exactly `https://chat.vunarc.com/connect/google/callback` |
+| The bot says Google is disconnected | The 7-day end of testing mode, or access withdrawn at Google | The user asks to connect Google again |
+| The worker does not start: vault check failed | `VAULT_MASTER_KEY` missing or not the one that wrapped the keys | Restore it from the offline copy |

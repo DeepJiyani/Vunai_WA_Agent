@@ -126,7 +126,19 @@ async def delete_now(deps: "TurnDeps", claim: Claim, user: User) -> float:
     Raises:
         LockLost: another worker took over; nothing was deleted.
     """
+    withdrawn = []
     async with conversations.fenced(deps.pool, claim) as (conn, _):
+        if deps.google is not None:  # every Google sign-in, connected or still pending
+            items = await conn.fetch(
+                "SELECT id FROM vault_items WHERE user_id = $1 AND kind = 'google_token'", user.id
+            )
+            for item in items:
+                withdrawn.append(
+                    await deps.google.withdraw(conn, user.id, item["id"], tool="delete_my_data")
+                )
         await privacy.delete_user(conn, user, hash_key=deps.data_hash_key)
     logger.warning("User %s asked for it: everything stored about them is deleted", user.id)
+    if deps.google is not None:
+        for tokens in withdrawn:  # after commit, best effort: the sign-in is already gone here
+            await deps.google.revoke(tokens)
     return 0

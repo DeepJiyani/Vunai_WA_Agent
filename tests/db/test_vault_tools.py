@@ -19,7 +19,7 @@ from app.vault.crypto import new_master_key_text
 from app.vault.google import GoogleAccess
 from app.vault.google_oauth import SCOPES, Tokens
 from app.vault.service import Vault
-from app.worker import model_call
+from app.worker import command_turn, model_call
 from app.worker.turn import run_turn
 from tests.conftest import ADMIN_KEY
 from tests.db.helpers import active_user, row, take_lock, value
@@ -195,3 +195,15 @@ async def test_disconnecting_google_revokes_and_deletes_the_sign_in(
     assert await vault_repo.items(db, user.id, "google_token") == []
     assert await value(db, "SELECT status FROM connected_accounts") == "revoked"
     assert await accounts.google(db, user.id) is None
+
+
+async def test_delete_my_data_withdraws_the_google_sign_in_at_google(
+    db: asyncpg.Connection, rig: Rig
+) -> None:
+    user = await active_user(db, PHONE)
+    await rig.connect(user.id)
+    await command_turn.delete_now(rig.deps, await take_lock(db, user.id), user)
+    assert rig.google.revoked == ["refresh-test"]
+    assert await value(db, "SELECT count(*) FROM users WHERE id = $1", user.id) == 0
+    assert await value(db, "SELECT count(*) FROM vault_items") == 0
+    assert await value(db, "SELECT count(*) FROM connected_accounts") == 0

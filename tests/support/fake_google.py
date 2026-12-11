@@ -22,6 +22,19 @@ import httpx
 from app.vault.google_oauth import SCOPES
 
 ADDRESS = "ravi.test@gmail.com"
+# Search operators the stand-in does not filter on (Gmail would; the evals need not).
+SKIPPED = {
+    "is",
+    "label",
+    "category",
+    "after",
+    "before",
+    "newer_than",
+    "older_than",
+    "newer",
+    "older",
+    "has",
+}
 
 
 @dataclass
@@ -39,6 +52,7 @@ class FakeGoogle:
     drafts: list[dict[str, Any]] = field(default_factory=list)
     sent: list[dict[str, Any]] = field(default_factory=list)
     fail_next: int = 0  # answer 500 to the next N API calls
+    loose: bool = False  # evals: any word matches, and no match gives the whole inbox
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
@@ -113,14 +127,16 @@ class FakeGoogle:
         pool = self.emails
         terms: list[str] = []
         msgid = None
-        for term in query.split():
+        for term in query.replace('"', " ").replace("(", " ").replace(")", " ").split():
+            if term == "OR" or term.split(":")[0] in SKIPPED:
+                continue
             if term.startswith("in:"):
                 pool = {"sent": self.sent, "drafts": self.drafts}.get(term[3:], self.emails)
             elif term.startswith("rfc822msgid:"):
                 msgid = term.removeprefix("rfc822msgid:")
             elif term.startswith("from:"):
                 terms.append(term)
-            elif term not in ("is:unread", "newer_than:7d") and not term.startswith("newer"):
+            else:
                 terms.append(term.lower())
         found = []
         for message in reversed(pool):
@@ -128,12 +144,15 @@ class FakeGoogle:
             if msgid is not None and headers.get("message-id") != msgid:
                 continue
             text = f"{headers.get('subject', '')} {_text_of(message)}".lower()
-            if all(
+            hits = [
                 t.removeprefix("from:") in headers.get("from", "").lower()
-                if t.startswith("from:") else t in text
+                if t.startswith("from:") else t.removeprefix("subject:") in text
                 for t in terms
-            ):  # fmt: skip
+            ]  # fmt: skip
+            if (any(hits) or not terms) if self.loose else all(hits):
                 found.append(message)
+        if self.loose and not found and msgid is None and pool is self.emails:
+            return list(reversed(pool))
         return found
 
     # --- Calendar ---
