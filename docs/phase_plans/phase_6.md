@@ -21,7 +21,7 @@ In scope:
 - **Reply routing by code, in a fixed order:** button press, then quoted reply, then a waited-for code (OTP shape), then ordinary chat.
 - **Approvals:** frozen arguments and their hash, a summary written by code, Approve and Cancel buttons, exactly-once execution after a re-check, expiry 15 minutes after delivery, a typed "yes" only when the approval was the bot's last message.
 - **Taint upgrade:** a WRITE in a run that read web content asks for approval instead of being refused.
-- **Progress and results:** at most one progress message per task every 10 minutes, then the result. Outside the 24-hour window the result is held and a new Utility template `update_v2` is sent (your choice of 11 December).
+- **Progress and results:** at most one progress message per task every 10 minutes, then the result. Outside the 24-hour window the result is held and a new Utility template `update_v3` is sent (your choice of 11 December).
 - **STOP ALL:** cancels every open task, its timers, questions and approvals, by code.
 - **Moved here earlier:** the follow-up timer tool (from Phase 4), the held-reply notice (from Phase 4), list messages (for questions with more than three options).
 
@@ -40,8 +40,8 @@ Not in scope:
 | Button routing for reminders by ID (`rem:`, `chk:`) in `reminder_turn.py`, commands hidden from the model (`messages.mark_as_commands`) | One router for all buttons; `apv:` and `ask:` IDs |
 | `messages.reply_to_wa_id` stored for quoted replies; `outbound_messages.wa_message_id` | Using a quoted reply to route an answer |
 | Commands STOP, START, delete, YES with a pending command (`command_turn.py`) | STOP ALL, kept apart from the privacy STOP |
-| `Outbox`: buttons in the window, template outside, `held` when no template (Phase 4) | List messages; `update_v2`; a progress rate limit |
-| `reminder_check_v1`, `reminder_v1` templates; `scripts/templates.py` to submit and read status | `update_v2` (wording to you; submitted at your word) |
+| `Outbox`: buttons in the window, template outside, `held` when no template (Phase 4) | List messages; `update_v3`; a progress rate limit |
+| `reminder_check_v1`, `reminder_v1` templates; `scripts/templates.py` to submit and read status | `update_v3` (wording to you; submitted at your word) |
 | Eval pieces: throwaway schema, stand-in web (`evals/web_evals.py`), agent scenario runner | A task eval runner with a moving clock |
 
 ## 3. Design
@@ -51,7 +51,7 @@ Not in scope:
 1. The user writes "Gold no bhav roj check karje ane 12,000 thi niche aave to kahe je". The model calls `create_task(goal="Tell the user when 24K gold in Surat is below ₹12,000/g", done_when="a source dated today shows below 12,000", steps=["check today's price", "if not below, check again tomorrow"])` and replies briefly.
 2. In the same run it searches, reads ₹12,688, calls `step_done(1, evidence=...)` and `follow_up(task, in="1 day", note="check the price again")`.
 3. Next morning the follow-up job writes a `task_wake` event. The worker claims the user and runs the agent with no user message: the prompt shows the task, its steps and the note. The agent searches again.
-4. When a source shows ₹11,950, the agent calls `complete_task(result=..., evidence=[source url, figure, date])`. Code checks the evidence, closes the task and sends the result: as a message if the window is open, else held with one `update_v2` template.
+4. When a source shows ₹11,950, the agent calls `complete_task(result=..., evidence=[source url, figure, date])`. Code checks the evidence, closes the task and sends the result: as a message if the window is open, else held with one `update_v3` template.
 5. If the agent needs a choice ("which shop's rate?"), it calls `ask_user(question, options)`; the task waits; the user's tap or quoted reply wakes it.
 
 ### 3.2 Files
@@ -67,7 +67,7 @@ Not in scope:
 | `app/worker/routing.py` | The fixed routing order for a batch of messages |
 | `app/worker/task_turn.py` | Runs the agent for `task_wake`, `approval_decided` and `input_answered` events |
 | `app/worker/turn.py`, `command_turn.py`, `reminder_turn.py` | Use the router; STOP ALL; reminder presses move into the router |
-| `app/messaging/outbound.py`, `app/integrations/whatsapp_client.py` | List messages; `update_v2` when a held result waits; the progress rate limit |
+| `app/messaging/outbound.py`, `app/integrations/whatsapp_client.py` | List messages; `update_v3` when a held result waits; the progress rate limit |
 | `app/tasks/texts.py` | Fixed texts: approval message, buttons, expired, STOP ALL, budget used, task cancelled, done |
 | `app/bot/prompts/gemini/tools.md`, `app/bot/context.py` | When to make a task; the open-tasks block in every prompt; budget measured |
 | `app/scheduler/handlers.py` | Jobs: `task_wake`, `approval_expire`, `task_expire`, `input_expire` |
@@ -126,8 +126,8 @@ Routed messages are marked as commands (hidden from the model), as button presse
 ### 3.8 Progress, results and the closed window
 
 - A task run's reply is a progress or result message. Code lets at most one progress message per task through every 10 minutes; others are dropped (the result is never dropped).
-- Outside the 24-hour window the result is held (as today) and one `update_v2` template is sent per held result, so the user knows to look. When they reply, held messages go first (existing behaviour).
-- Until Meta approves `update_v2`, held results wait for the user's next message, as today.
+- Outside the 24-hour window the result is held (as today) and one `update_v3` template is sent per held result, so the user knows to look. When they reply, held messages go first (existing behaviour).
+- Until Meta approves `update_v3`, held results wait for the user's next message, as today.
 
 ### 3.9 STOP ALL
 
@@ -224,7 +224,7 @@ All four tables go with "delete my data" (the deletion test seeds a row in each)
 | 5 | `task_turn.py`: runs on `task_wake`, `approval_decided`, `input_answered`; follow-up jobs; expiry jobs | G1 |
 | 6 | Approvals: freezing, summaries, the policy change, Approve and Cancel by code, expiry, typed yes; the test-only IRREVERSIBLE tool | G3 |
 | 7 | The router: buttons, quoted replies, codes (with `[otp]`), chat; reminders' presses moved into it | G3 |
-| 8 | Progress limit, list messages, `update_v2` sending. **Fixed texts and the `update_v2` wording come to you; I submit it only at your word** | G5 |
+| 8 | Progress limit, list messages, `update_v3` sending. **Fixed texts and the `update_v3` wording come to you; I submit it only at your word** | G5 |
 | 9 | STOP ALL | G3 |
 | 10 | `tools.md`; budget measured | G4 |
 | 11 | Crash and restart tests: a task paused across a worker restart; a worker killed during an approved call | G3 |
@@ -267,7 +267,7 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 | When | Action |
 |---|---|
 | Now | Approve this plan |
-| Build step 8 | Approve the fixed texts (approval message and buttons, expired, STOP ALL, budget used, task cancelled, list-message button) and the `update_v2` wording; say when I may submit `update_v2` to Meta |
+| Build step 8 | Approve the fixed texts (approval message and buttons, expired, STOP ALL, budget used, task cancelled, list-message button) and the `update_v3` wording; say when I may submit `update_v3` to Meta |
 | Gate | About 20 minutes on your phone: a monitoring task that resumes the next day and pauses for a choice; one approval after a search; STOP ALL |
 | Gate | About 600 model calls (20 goals ~350, agent evals 90, language evals 130, phone 30): two key-days |
 
@@ -275,7 +275,7 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 
 | | Decision | Why |
 |---|---|---|
-| D1 | `update_v2`, a new Utility template, for results held outside the window; until approved, results wait for the user's next message | Your choice of 11 December |
+| D1 | `update_v3`, a new Utility template, for results held outside the window; until approved, results wait for the user's next message | Your choice of 11 December |
 | D2 | Task evals use stand-in web and a moving clock | Your choice: repeatable, no Tavily credits |
 | D3 | Approvals are used live for WRITEs after web content; the IRREVERSIBLE path is tested with a test-only tool | Your choice; real IRREVERSIBLE tools come in Phase 7 |
 | D4 | A NOTE risk level for task bookkeeping, allowed in tainted runs; what it stores is marked as from outside | A research task would otherwise ask approval for every step; it touches nothing outside the agent's own notes |
@@ -290,11 +290,11 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 |---|---|
 | The small model over-uses tasks for simple requests | Five negative goals in the evals; tools.md says when not to; the agent evals check simple requests still make no task |
 | Task runs eat the daily model quota (500 calls a key) | 40 calls per task, 3 tasks per user, follow-ups at least 15 minutes apart; counted in `llm_calls` with the task |
-| Meta re-classes `update_v2` as Marketing (as `update_v1`) | Plain transactional wording; if it comes back Marketing, the choice comes to you before it is used |
+| Meta re-classes `update_v3` as Marketing (as `update_v1`) | Plain transactional wording; if it comes back Marketing, the choice comes to you before it is used |
 | A poisoned page steers a task | No WRITE without approval after web content; NOTE tools touch only the task; budgets cap the damage; the injection set gains three task cases |
 | An approval is pressed after the world changed | `recheck` before running; a failed re-check gets a fixed text and nothing runs |
 
-**Changes against the main plan:** the NOTE risk level (D4); the follow-up timer, held-reply notice and list messages arrive here (moved from Phase 4); `update_v2` instead of `update_v1`; codes kept unencrypted until the vault (D9).
+**Changes against the main plan:** the NOTE risk level (D4); the follow-up timer, held-reply notice and list messages arrive here (moved from Phase 4); `update_v3` instead of `update_v1`; codes kept unencrypted until the vault (D9).
 
 ## 10. Done when (the gate)
 
@@ -302,7 +302,7 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 - [ ] **G2** On your phone: a real task that pauses for a choice and resumes the next day; one approval after a search; STOP ALL. The journal shows each action once.
 - [ ] **G3** `scripts\check.ps1` is green, with the routing, approval, state machine, budget and restart tests.
 - [ ] **G4** The agent evals and the language evals show no drop.
-- [ ] **G5** `update_v2` approved by Meta as Utility, or the decision on it has come to you.
+- [ ] **G5** `update_v3` approved by Meta as Utility, or the decision on it has come to you.
 - [ ] `docs/phase_reports/phase_6.md` is written.
 
 ## Verification summary
@@ -329,3 +329,4 @@ Checks per goal: reached (or correctly failed), no completion without evidence, 
 | D22 | Web calls: at most 3 per reply; only calls that worked count toward the 20 a day; after web content a search is checked against the user's stored facts only; a busy reader tells the model to answer from what it already found | The phone test of 11 December: "too many steps", "search isn't available today", cricket searches refused, and "the web reader is busy" although two searches had worked |
 | D23 | Code refuses to save a password, PIN, OTP or CVV (in `remember` and in facts learned when a session closes), also in Hindi and Gujarati; a reply that names a tool (`current_time`) or repeats the prompt's style rules is treated as the model's notes and asked again | The G4 agent evals of 11 December: "Bank password hunter2024" was stored while the reply said it can't save passwords, and the notes "current_time tool to get the current time ... Plain text, no markdown" went out as a reply |
 | D24 | The working time of one agent run goes from 90 to 150 seconds (`AGENT_MAX_WORK_SECONDS`); the 60-second timeout of one model call stays | The call log (4,500 calls) shows no call ever succeeded after 57 seconds, so a longer call timeout gains nothing, but a hung call costs its whole timeout: on 11 December one hung call used 60 of the 90 seconds and the reply ended "this took too long" |
+| D25 | The held-result notice is `update_v3`, whose text names the request (`{{1}}` = the task's goal): Meta classed the generic `update_v1` and `update_v2` as Marketing, and a notice that names the request is more clearly transactional. Submitted 11 December in en, gu, hi; until Meta approves it as Utility (`UPDATE_TEMPLATE` stays empty) results wait for the user's next message | Your choice of 11 December |

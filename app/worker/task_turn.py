@@ -21,7 +21,7 @@ from app.db.repos.events import Event
 from app.db.repos.sessions import Session
 from app.db.repos.tasks import Task
 from app.db.repos.users import Language, User
-from app.messaging.content import Content, Template
+from app.messaging.content import Content, Template, template_param
 from app.messaging.fallbacks import language_for
 from app.messaging.outbound import WINDOW, Outbox
 from app.tasks import ops
@@ -123,7 +123,9 @@ async def handle(
         timezone=user.timezone,
         task_id=task.id,
     )
-    notice = await _after_run(deps, claim, event, is_result and body is not None, language)
+    notice = await _after_run(
+        deps, claim, event, is_result and body is not None, language, task.goal
+    )
     if notice is not None:
         drafts.append(notice)
     for draft in drafts:
@@ -185,11 +187,17 @@ async def _progress_allowed(deps: "TurnDeps", claim: Claim, task_id: int, body: 
 
 
 async def _after_run(
-    deps: "TurnDeps", claim: Claim, event: Event, result_sent: bool, language: Language
+    deps: "TurnDeps",
+    claim: Claim,
+    event: Event,
+    result_sent: bool,
+    language: Language,
+    goal: str,
 ) -> int | None:
     """A code is forgotten once the task's run has had it. A result outside the window
     is held until the user writes; when an update template is set, one template tells
-    them it waits. Returns that template's draft."""
+    them it waits, naming their request (Meta classes a notice that names nothing as
+    Marketing). Returns that template's draft."""
     input_id = (event.payload or {}).get("input_id")
     async with conversations.fenced(deps.pool, claim) as (conn, state):
         if isinstance(input_id, int):
@@ -203,6 +211,8 @@ async def _after_run(
             conn,
             user_id=claim.user_id,
             kind="notice",
-            body=text("update_notice", language),
-            content=Content(template=Template(deps.update_template, language)),
+            body=text("update_notice", language, goal=template_param(goal)),
+            content=Content(
+                template=Template(deps.update_template, language, (template_param(goal),))
+            ),
         )

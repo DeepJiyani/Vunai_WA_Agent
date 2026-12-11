@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     UPDATE_TEMPLATE: str = Field(
         default="",
         description="The approved Utility template that tells a user a task result waits "
-        "outside the 24-hour window (update_v2); empty: the result waits for their next "
+        "outside the 24-hour window (update_v3); empty: the result waits for their next "
         "message without a notice",
     )
     AGENT_DAILY_CALLS_PER_USER: int | None = Field(

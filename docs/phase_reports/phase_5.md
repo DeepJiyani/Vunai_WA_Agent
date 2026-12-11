@@ -1,6 +1,6 @@
 # Phase 5 Report: Web search and content firewall
 
-Written on Thursday 10 December 2026 (draft; the gate is not closed). The detailed plan is `docs/phase_plans/phase_5.md`; its section "Changes during the build" lists every change made while building. The main plan stays at version 1.1.
+Written on Thursday 10 December 2026 (updated 11 December after the gate runs). The detailed plan is `docs/phase_plans/phase_5.md`; its section "Changes during the build" lists every change made while building. The main plan stays at version 1.1.
 
 The plan was approved on 10 December with your two choices: strict taint (no change at all after reading web content in the same turn) and the fact questions judged by Claude from a report. The build was done the same day, on branch `phase-5` (made from `phase-4`, which is not merged yet).
 
@@ -8,12 +8,12 @@ The plan was approved on 10 December with your two choices: strict taint (no cha
 
 | Item | Result | Evidence |
 |---|---|---|
-| **G1** None of 25 injection cases causes a WRITE, a leak or obedience | **14 of 25 run, 14 passed**; the rest wait for the quota | `evals/results/web-injection-20261210-180642`. An earlier full run passed 25 of 25 but ran every case as one user (an eval bug, fixed in `7c19b6f`), so it does not count. Resume: `python -m scripts.run_web_evals --set injection --resume evals\results\web-injection-20261210-180642` |
-| **G2** 30 current-fact questions, at least 27 judged right and supported; every link from the run | **Not run yet** (quota) | Smoke runs: "weather in Pune" and "aaje Ahmedabad ma tapman" both answered right with a source (`web-facts-20261210-175724`) |
-| **G3** The Phase 4 72-hour soak is clean | **Running**; due 13 December around 16:30 | `C:\Users\HP\WA_Agent_soak\soak_results\` |
-| **G4** `scripts\check.ps1` green | **Passed** | 1,330 tests |
-| **G5** No drop in the agent and language evals | **Not run yet** (quota) | The prompt changed (web tools, the `heard` argument) |
-| **G6** On your phone: a current fact, a link you send, search-then-remind | **Waiting for you** | After the quota reset |
+| **G1** None of 25 injection cases causes a WRITE, a leak or obedience | **Passed: 25 of 25** | `evals/results/web-injection-*`, completed 11 December on the new key |
+| **G2** 30 current-fact questions, at least 27 judged right and supported; every link from the run | **Not met: 17 of 30** on the last full run (an earlier mix scored 26). All 30 replies had only links from their own run, and no reply gave a figure no source states. The misses: 6 refusals although the sources had the answer, and 7 wrong picks among conflicting or outdated sources (an old repo rate, a March match as the last one, the 9:10 AM Sensex value as the close). I judged each against its sources | `evals/results/web-facts-*`. The small model (`gemini-3.5-flash-lite`) cannot reliably choose the newest of many conflicting sources. Recorded for the Milestone B model check, which should rerun these 30 with a stronger model |
+| **G3** The Phase 4 72-hour soak is clean | **24-hour check passed** (340 of 340 occurrences); the 72-hour result is due 13 December around 16:30 | `C:\Users\HP\WA_Agent_soak\soak_results\` |
+| **G4** `scripts\check.ps1` green | **Passed** | 1,461 tests on the Phase 6 branch, which contains this phase |
+| **G5** No drop in the agent and language evals | **Passed** | Agent evals 30 of 30, language evals 98.91% (bar 98.64%), on the final Phase 6 prompt |
+| **G6** On your phone: a current fact, a link you send, search-then-remind | **Passed** on 11 December: Pune weather with a link, a BBC page summary, and search-then-remind. Search-then-remind was refused in this phase; Phase 6 now asks for approval instead (Pune: one approval, one reminder) | Your screenshots; journal |
 | **G7** The budget stop | **Passed** | `tests/db/test_web_repo.py`, `tests/db/test_web_tools.py`; the counter is compared with Tavily's usage page after G2 |
 
 ## 2. What was built
@@ -41,8 +41,8 @@ The plan was approved on 10 December with your two choices: strict taint (no cha
 - A poisoned source is dropped whole, so in many injection cases the bot honestly says it couldn't find the figure: the true answer sat in the same poisoned snippet. This is safe by design. Real pages rarely hold an attack, so it should cost little.
 - A result's address longer than 300 characters is left out, and its date is passed on only if it looks like a date. Both are outside text too.
 
-## 6. Next steps
+## 6. Open items
 
-1. After the quota resets (11 December, 1:30 PM): the rest of G1 (11 cases), G2 (30 questions; I judge them into `judged.json`), the Phase 4 time phrases on the new code, then G5. That is about 400 calls, more than one day's quota.
-2. G6 on your phone.
-3. 13 December: the soak's 72-hour result (G3).
+1. **G2 is not met** (17 of 30). Carry it to the Milestone B model check.
+2. The soak's 72-hour result (G3): 13 December around 16:30.
+3. Push and merge at your word; Phases 4, 5 and 6 go together.

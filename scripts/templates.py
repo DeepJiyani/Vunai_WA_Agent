@@ -26,6 +26,11 @@ from scripts._console import use_utf8_console
 LANGUAGES = ("en", "gu", "hi")
 TIMEOUT_S = 60.0
 EXAMPLE = {"en": "Drink water", "gu": "પાણી પીવું", "hi": "पानी पीना"}
+UPDATE_EXAMPLE = {
+    "en": "Gold price in Surat",
+    "gu": "સુરતમાં સોનાનો ભાવ",
+    "hi": "सूरत में सोने का भाव",
+}
 
 
 def reminder_check(language: str) -> dict[str, Any]:
@@ -49,16 +54,20 @@ def reminder_check(language: str) -> dict[str, Any]:
 
 
 def update_notice(language: str) -> dict[str, Any]:
-    """``update_v2``: a task's result waits; sent only outside the 24-hour window."""
+    """``update_v3``: a task's result waits; sent only outside the 24-hour window. It names
+    the request ({{1}}): Meta classed the generic ``update_v1`` and ``update_v2`` as Marketing."""
+    body = TASK_TEXTS["update_notice"][language].replace("{goal}", "{{1}}")  # type: ignore[index]
     return {
-        "name": "update_v2",
+        "name": "update_v3",
         "language": language,
         "category": "UTILITY",
-        "components": [{"type": "BODY", "text": TASK_TEXTS["update_notice"][language]}],  # type: ignore[index]
+        "components": [
+            {"type": "BODY", "text": body, "example": {"body_text": [[UPDATE_EXAMPLE[language]]]}}
+        ],
     }
 
 
-TEMPLATES = {"reminder_check_v1": reminder_check, "update_v2": update_notice}
+TEMPLATES = {"reminder_check_v1": reminder_check, "update_v3": update_notice}
 
 
 def endpoint() -> tuple[str, dict[str, str]]:

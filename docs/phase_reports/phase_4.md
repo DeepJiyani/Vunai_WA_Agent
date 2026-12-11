@@ -10,12 +10,12 @@ Status on the evening of 10 December. The items still open need tomorrow's model
 
 | Item | Result | Evidence |
 |---|---|---|
-| **G1** 24-hour soak, 50 reminders, one forced restart: none lost, none sent twice | **Started** 10 December 16:29; the 24-hour check is due on 11 December around 16:30 | Runs from its own worktree (`C:\Users\HP\WA_Agent_soak`, commit `53f78d2`) in schema `soak_20261210_1629`; report `soak_results\soak_20261210_1629\report.md` there. A 15-minute smoke run of the same script on 10 December passed both its checks: 44 occurrences, 44 messages at the stand-in Meta, one through a forced kill. The commits after `53f78d2` do not touch firing or sending |
-| **G2** Time phrases: at least 57 of 60, every ambiguous phrase a question | **Not run on the final code yet** (quota) | Earlier runs on 10 December: 56 of 60 twice (`evals/results/time-g2`, `time-g2-final2`). Their misses led to the fixes in section 4; the six relative-time phrases then all passed (`time-relative2`). The final run stopped when the day's calls were used up: `python -m scripts.run_time_evals --resume evals\results\time-g2-gate` |
-| **G3** A real reminder by the `reminder_v1` template more than 24 hours after your last message | **Set, waiting** | Reminder 1 for your number, due 10 December 20:00 (your window closed at 19:45). Needs the API and worker on Phase 4 code, and no message from you before it arrives |
-| **G4** `scripts\check.ps1` green, with the firing crash tests and the race test | **Passed** | 1030 tests, 0 lint, format or type problems |
-| **G5** No drop in the agent evals and the language evals | **Not run yet** (quota) | About 220 calls, after the reset |
-| **G6** On your phone: set, list, Done and Snooze presses, cancel | **Waiting for you** | After the reset, so the replies have model calls |
+| **G1** 24-hour soak, 50 reminders, one forced restart: none lost, none sent twice | **Passed at 24 hours** (11 December 16:29): 340 occurrences expected, 340 in the database, 340 messages at the stand-in Meta; the forced kill at 6 hours lost nothing. It keeps running to 72 hours (13 December around 16:30) | `C:\Users\HP\WA_Agent_soak\soak_results\soak_20261210_1629\report.md` |
+| **G2** Time phrases: at least 57 of 60, every ambiguous phrase a question | **Passed: 58 of 60**, all 15 ambiguous phrases led to a question | Final run on the new key, 11 December (`evals/results/time-*`) |
+| **G3** A real reminder by the `reminder_v1` template more than 24 hours after your last message | **Passed**: the 20:00 reminder went out at 20:00:24 as the template and Meta reported it delivered. The ₹40 prepaid credit was enough; no card was needed for this | Journal and Meta's delivery status, 10 December |
+| **G4** `scripts\check.ps1` green, with the firing crash tests and the race test | **Passed** | 1,461 tests on the Phase 6 branch, which contains this phase |
+| **G5** No drop in the agent evals and the language evals | **Passed** | Agent evals 30 of 30 right tools, language evals 98.91% (bar 98.64%), both on the final Phase 6 prompt, 11 December |
+| **G6** On your phone: set, list, Done and Snooze presses, cancel | **Passed** on 11 December. It found one bug: after Snooze the one-off reminder showed as finished and could not be listed or cancelled; fixed (`6155370`) | Your screenshots; journal |
 | **G7** Silence rule: tests D9 and D10 pass; `reminder_check_v1` approved or the decision with you | **Passed**, decision with you | D9 and D10 pass. The template is approved but Meta made it Marketing; your decision is section 6 |
 
 ## 2. What was built

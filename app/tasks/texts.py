@@ -84,11 +84,11 @@ TEXTS: dict[TextKey, dict[Language, str]] = {
     },
     # The button that opens a list of more than three options (at most 20 characters).
     "list_button": {"en": "Choose", "gu": "પસંદ કરો", "hi": "चुनिए"},
-    # The text of the update_v2 template, sent when a result waits outside the window.
+    # The text of the update_v3 template, sent when a result waits outside the window.
     "update_notice": {
-        "en": "There is an update on your request. Reply to see it.",
-        "gu": "તમારી વિનંતી પર અપડેટ છે. જોવા માટે જવાબ આપો.",
-        "hi": "आपके अनुरोध पर अपडेट है। देखने के लिए जवाब दीजिए।",
+        "en": "Update on your request: {goal}. Reply to see the result.",
+        "gu": "તમારી વિનંતી પર અપડેટ: {goal}. પરિણામ જોવા માટે જવાબ આપો.",
+        "hi": "आपके अनुरोध पर अपडेट: {goal}। नतीजा देखने के लिए जवाब दीजिए।",
     },
     "otp_late": {
         "en": "That code came too late, so it was not used. It has been hidden.",

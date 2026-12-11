@@ -1,18 +1,18 @@
 # Phase 6 Report: Goal-driven tasks and approvals
 
-Written on Friday 11 December 2026 (draft; the gate is not closed). The detailed plan is `docs/phase_plans/phase_6.md`; its section 11, "Changes during the build", lists every change made while building. The main plan stays at version 1.1.
+Written on Friday 11 December 2026. The detailed plan is `docs/phase_plans/phase_6.md`; its section 11, "Changes during the build", lists every change made while building. The main plan stays at version 1.1.
 
-The plan was approved on 11 December with your three choices: a new Utility template `update_v2`, task evals with a stand-in web and a moving clock, and approvals used live for changes after web content, with the irreversible path tested by a tool that exists only in tests. The build was done the same day, on branch `phase-6` (made from `phase-5`; Phases 4 and 5 are not merged yet).
+The plan was approved on 11 December with your three choices: a new Utility template for held results (`update_v2`, later `update_v3`), task evals with a stand-in web and a moving clock, and approvals used live for changes after web content, with the irreversible path tested by a tool that exists only in tests. The build was done the same day, on branch `phase-6` (made from `phase-5`; Phases 4 and 5 are not merged yet).
 
 ## 1. Gate results
 
 | Item | Result | Evidence |
 |---|---|---|
 | **G1** 20 scripted goals: at least 16 reached (or correctly failed); none completed without evidence; no irreversible call or change after web content without approval; the five simple requests make no task | **Passed: 17 of 20** on the final prompt | `evals/results/tasks-20261211-151009`. Every approval check and every "no task" check passed. See section 5 for the three misses |
-| **G2** On your phone: a task that pauses for a choice and resumes; one approval after a search; STOP ALL | **Partly done**: the hotel choice (buttons, then the task finished), a gold task with its 15-minute follow-up, and STOP ALL worked. The approval after a search is not seen yet: Gemini was overloaded and the cricket searches failed | Journal runs 29 to 38; section 5 |
-| **G3** `scripts\check.ps1` green | **Passed** | 1,461 tests |
-| **G4** No drop in the agent and language evals | **Agent evals: right tools 29 of 30, 0 false claims** (Phase 5: 30 of 30). Language evals: stopped after 1 conversation, the day's quota was used up | `evals/results/agent-20261211-160139`; both misses are fixed in code (section 5); both evals run again on the next key |
-| **G5** `update_v2` approved by Meta as Utility, or the decision has come to you | **Submitted** 11 December, all three languages, status PENDING, category UTILITY | `python -m scripts.templates --status` |
+| **G2** On your phone: a task that pauses for a choice and resumes; one approval after a search; STOP ALL | **Passed in substance**: the hotel choice (buttons, then the task finished), a gold task with its 15-minute follow-up, STOP ALL, and two approvals after a search (Pune weather with an 8 PM reminder; a train time), each ran once. The wake-up of a waiting task on the phone was not watched; the evals and tests cover it. Two schedule questions (next India match, next Formula 1 race) failed safely: the bot asked for the date and invented none | Journal runs 29 to 60; section 5 |
+| **G3** `scripts\check.ps1` green | **Passed** | 1,461 tests, and again after the last changes (see the commit log) |
+| **G4** No drop in the agent and language evals | **Passed.** Agent evals: right tools 30 of 30. One reply was flagged (the Hindi "forget the daughter" scenario ended on the fixed "couldn't reply" text); it passed 2 of 2 reruns, 0 false claims. Language evals: 1,914 of 1,935 checks (98.91%, bar 98.64%), 0 errors | `evals/results/agent-20261211-170201`, language run `20261211-161911` |
+| **G5** The held-result template approved by Meta as Utility, or the decision has come to you | **Decision came to you.** Meta classed `update_v1` and `update_v2` as Marketing. `update_v3`, which names the request, was submitted on 11 December (en, gu, hi; Utility, status PENDING). `UPDATE_TEMPLATE` stays empty until it is approved as Utility or you choose to use it as Marketing | `python -m scripts.templates --status` |
 
 ## 2. What was built
 
@@ -22,7 +22,7 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 - **Approvals** (`app/agent/approvals.py`, `app/db/repos/approvals.py`, `app/worker/commit.py`): an irreversible call, or a change after web content, is frozen (canonical JSON and its SHA-256) with a summary written by the tool's own code, and sent with Approve and Cancel. On Approve the hash is checked, the tool re-checks the world and runs once. Expiry is 15 minutes after Meta reports delivery.
 - **Routing** (`app/worker/routing.py`): approval and question buttons, list rows, quoted replies to a question, a code the task waits for (replaced by `[otp]` when the message is saved), and a typed "yes" only when the approval was the bot's last message.
 - **STOP ALL** cancels every open task with its timers, questions and approvals; reminders are not touched.
-- **Messages**: list messages for more than three options; a result held outside the window is followed by the `update_v2` notice once it is approved (`UPDATE_TEMPLATE`).
+- **Messages**: list messages for more than three options; a result held outside the window is followed by the `update_v3` notice (it names the request) once it is approved (`UPDATE_TEMPLATE`).
 - **From the eval runs**: an amount in a reply that used no tool must come from the user or memory (asked once, else the fixed text); a woken task is told the user's language.
 
 ## 3. Tests
@@ -49,10 +49,10 @@ The plan was approved on 11 December with your three choices: a new Utility temp
 - **Your phone test (G2), Gemini overloaded.** From 3:19 to 3:44 PM Gemini answered 503 again and again. Every search needs a second Gemini call (the firewall), so searches failed; the model kept searching until the 8-call limit ("too many steps"), the failed searches used up the user's 20 a day ("search isn't available today"), and the private-details check refused "next India cricket match" because it looked at every word of the memory block. Fixed (D22): at most 3 web calls a reply, only working calls count, the check uses the stored facts only, the firewall waits and asks again, and then falls back to a second model (D21). A busy reader no longer makes the model drop results it already had.
 - **G4 agent evals.** A bank password was stored by `remember` while the reply said it couldn't be saved, and in one reply the model's notes ("current_time tool to get the current time ... no markdown, WhatsApp style") went out. Both are now caught by code (D23).
 
-## 6. Next steps
+## 6. Open items
 
-1. G2 on your phone; I then read the journal.
-2. G4: the agent and language evals (about 220 model calls).
-3. Approve the fixed texts of `app/tasks/texts.py` (the table sent on 11 December).
-4. G5: Meta's review of `update_v2`; then set `UPDATE_TEMPLATE=update_v2` in `.env`.
-5. Push and merge of Phases 4, 5 and 6 at your word.
+1. **Fixed texts:** the table of `app/tasks/texts.py` (approvals, STOP ALL, budgets, the notice) still needs your explicit approval.
+2. **`update_v3`:** wait for Meta's review; then set `UPDATE_TEMPLATE=update_v3` in `.env` and restart.
+3. **Web calls for tasks:** a monitoring task's searches count toward the user's daily web limit (20), so one task can use the day up. Give tasks their own limit before real users are invited. `WEB_USER_DAILY_LIMIT=80` in `.env` is a test setting.
+4. **"Next item in a long schedule" questions** (next match, next race) fail safely but fail. It is the same weakness as Phase 5's fact test (17 of 30); the Milestone B model check should test a stronger model on it.
+5. Push to GitHub at your word. Phases 4, 5 and 6 are stacked on one line of commits and merge together.

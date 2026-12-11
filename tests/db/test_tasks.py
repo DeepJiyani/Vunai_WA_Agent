@@ -77,7 +77,7 @@ class Rig:
         self.model = FakeClient()
         deps = turn_deps(pool, self.sender, self.model)
         registry = Registry([*default_registry(deps.embedder).tools, FakeSearch(), Pay()])
-        self.deps = dataclasses.replace(deps, registry=registry, update_template="update_v2")
+        self.deps = dataclasses.replace(deps, registry=registry, update_template="update_v3")
         Pay.runs = []
 
     async def says(self, text: str | None, **kwargs: Any) -> str:
@@ -517,7 +517,9 @@ async def test_a_task_result_outside_the_window_is_held_with_one_update_template
     await rig.turn(user.id)
     statuses = await db.fetch("SELECT kind, status, content FROM outbound_messages ORDER BY id")
     assert statuses[-2]["status"] == "held"
-    assert statuses[-1]["content"]["template"]["name"] == "update_v2"
+    template = statuses[-1]["content"]["template"]
+    assert template["name"] == "update_v3"
+    assert len(template["params"]) == 1 and template["params"][0]  # it names the request
     assert rig.sender.sent[-1].template is not None
 
 

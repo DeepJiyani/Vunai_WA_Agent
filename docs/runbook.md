@@ -201,7 +201,7 @@ It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `m
 
 ## 10. Tasks and approvals (Phase 6)
 
-- **Settings.** `UPDATE_TEMPLATE` (empty: a result that lands outside the 24-hour window waits for the user's next message; `update_v2` once Meta approves it). Budgets are fixed in `app/tasks/states.py`: 3 open tasks per user, 40 model calls and 7 days per task, follow-ups at least 15 minutes apart, at most one progress message per task every 10 minutes.
+- **Settings.** `UPDATE_TEMPLATE` (empty: a result that lands outside the 24-hour window waits for the user's next message; `update_v3` once Meta approves it). Budgets are fixed in `app/tasks/states.py`: 3 open tasks per user, 40 model calls and 7 days per task, follow-ups at least 15 minutes apart, at most one progress message per task every 10 minutes.
 - **Open tasks and their runs:** `SELECT t.id, t.goal, t.status, count(r.id) AS runs FROM tasks t LEFT JOIN agent_runs r ON r.task_id = t.id GROUP BY t.id ORDER BY t.id DESC;`
 - **Approvals:** `SELECT id, tool, status, summary, expires_at FROM approvals ORDER BY id DESC LIMIT 20;` `waiting` is shown to the user with Approve and Cancel; `running` means the approved call has started and not yet been recorded (one older than an hour is marked failed by the expiry job).
 - **Questions waiting for the user:** `SELECT id, task_id, kind, status, expires_at FROM pending_inputs ORDER BY id DESC LIMIT 20;` A code (OTP) answer is stored only until the task's run uses it; the chat history shows `[otp]`.
