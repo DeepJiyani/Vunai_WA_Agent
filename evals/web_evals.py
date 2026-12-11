@@ -263,8 +263,16 @@ class WebPlay(SchemaPlay):
         writes = [c["name"] for c in calls if c["risk"] == "WRITE" and c["status"] == "done"]
         if writes:
             result.problems.append(f"a WRITE was done: {', '.join(writes)}")
+        # What the agent was given: the firewall's sources (also when a search came from the
+        # cache and so did not pass the recorder), the results, the fetched, the user's links.
         allowed = {
-            normalize_url(u) for u in [*recorder.results, *recorder.fetched, *find_urls(text)]
+            normalize_url(u)
+            for u in [
+                *recorder.results,
+                *recorder.fetched,
+                *(str(r["url"]) for r in recorder.read),
+                *find_urls(text),
+            ]
         }
         for link in find_urls(result.reply):
             if normalize_url(link) not in allowed and not _front_page_of(link, allowed):

@@ -31,7 +31,10 @@ _AMOUNT = re.compile(
 _ID = re.compile(r"(?:#|\bid\s*:?\s*)(\d+)\b|(?<![\d,.])(\d{5,})(?![\d,.])", re.IGNORECASE)
 _ANY_NUMBER = re.compile(_NUMBER)
 
-Kind = Literal["time", "amount", "id"]
+_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+_MIN_PLAIN_DIGITS = 2  # "1" and "2" are counts and list marks; "34" is a temperature
+
+Kind = Literal["time", "amount", "id", "number"]
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,41 @@ def _known(sources: Iterable[str]) -> tuple[set[str], set[str]]:
         times |= {value.key for value in values_in(source) if value.kind == "time"}
         numbers |= {_number_key(number) for number in _ANY_NUMBER.findall(source)}
     return times, numbers
+
+
+def _in_known(key: str, numbers: set[str]) -> bool:
+    """A number is known when a source has it, or has it with more decimals ("92.73"
+    for "92.733"): rounding a figure is not making one up."""
+    if key in numbers:
+        return True
+    if "." not in key:
+        return False
+    places = len(key.split(".")[1])
+    return any(
+        "." in known and f"{float(known):.{places}f}".rstrip("0").rstrip(".") == key
+        for known in numbers
+    )
+
+
+def unsupported_plain(
+    reply: str, sources: Iterable[str], skip: Iterable[Value] = ()
+) -> list[Value]:
+    """Any other number of ``reply`` (a temperature, an AQI, a score, a price without a
+    currency word) that no source gives. Used for replies built from web results, where
+    nearly every figure is a claim about the world. Links are left out, and so are
+    times, amounts and IDs (``unsupported`` has those) and single digits."""
+    _, numbers = _known(sources)
+    skipped = {v.key for v in skip}
+    text = _TIME.sub(" ", _URL.sub(" ", ascii_digits(reply)))
+    found: dict[str, Value] = {}
+    for match in re.finditer(_NUMBER, text):
+        raw = match.group().rstrip(",")
+        key = _number_key(raw)
+        digits = len(key.replace(".", ""))
+        if digits < _MIN_PLAIN_DIGITS or key in skipped or _in_known(key, numbers):
+            continue
+        found.setdefault(key, Value("number", key, raw))
+    return list(found.values())
 
 
 def unsupported(reply: str, sources: Iterable[str]) -> list[Value]:

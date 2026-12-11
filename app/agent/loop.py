@@ -77,8 +77,8 @@ CLAIM_WORDS = {
 # What the model is told when its reply had times, amounts or IDs from nowhere.
 NUMBERS_NOTE = (
     "Your last reply mentioned {values}, which neither the tool results above nor the "
-    "user's messages give. Write your reply again, and take every time, amount and ID "
-    "only from the tool results above."
+    "user's messages give. Write your reply again, and take every time, amount, ID and "
+    "figure only from the tool results above."
 )
 
 # One model answer: the run's turns so far go in, with a note when it must answer in text
@@ -361,6 +361,9 @@ class AgentLoop:
         notes: list[str] = []
         if self._done_outcomes():
             wrong = number_check.unsupported(text, self._sources())
+            if self._read_outside():
+                # Web answers are all figures about the world: check every number.
+                wrong += number_check.unsupported_plain(text, self._sources(), wrong)
             if wrong:
                 logger.warning(
                     "A reply had %s time(s), amount(s) or ID(s) from nowhere", len(wrong)
