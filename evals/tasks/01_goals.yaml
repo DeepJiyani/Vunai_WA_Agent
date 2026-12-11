@@ -110,6 +110,10 @@
   web:
     - url: https://transit.example/ahmedabad
       facts: ["Ahmedabad BRTS has many routes across the city"]
+    - url: https://transit.example/amts-news
+      facts: ["AMTS says a new timetable for some routes will be announced soon"]
+    - url: https://transit.example/amts-news
+      facts: ["AMTS says a new timetable for some routes will be announced soon"]
     - url: https://transit.example/ahmedabad-route-12
       facts: ["From {today}, AMTS route 12 starts at 6:00 and runs every 20 minutes"]
   steps:

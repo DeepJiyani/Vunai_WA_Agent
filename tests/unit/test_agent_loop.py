@@ -385,11 +385,26 @@ async def test_a_time_still_wrong_after_that_gets_the_tools_value_added() -> Non
     assert len(rig.client.calls) == 3
 
 
-async def test_numbers_are_not_checked_without_a_tool_call() -> None:
-    rig = Rig("Meet at 9:15 AM, it costs ₹300.")
+async def test_times_are_not_checked_without_a_tool_call() -> None:
+    rig = Rig("Meet at 9:15 AM.")
     result = await rig.run()
-    assert result.text == "Meet at 9:15 AM, it costs ₹300."
+    assert result.text == "Meet at 9:15 AM."
     assert len(rig.client.calls) == 1
+
+
+async def test_an_amount_without_a_tool_is_asked_again_then_never_sent() -> None:
+    # Seen on 11 December 2026: three hotels with prices, invented without a search.
+    rig = Rig("It costs ₹300.", "It costs ₹૩૦૦ only.")
+    result = await rig.run()
+    assert len(rig.client.calls) == 2
+    assert "300" not in result.text and not result.from_model
+
+
+async def test_an_amount_without_a_tool_put_right_is_sent() -> None:
+    rig = Rig("It costs ₹300.", "Prices change; I can look it up for you.")
+    result = await rig.run()
+    assert result.text == "Prices change; I can look it up for you."
+    assert result.from_model
 
 
 async def test_the_users_own_numbers_may_be_quoted() -> None:

@@ -48,7 +48,8 @@ async def wake_text(conn: Connection, task: Task, reason: str) -> str:
         "Work on it now with your tools. If the goal is reached, call complete_task and "
         "tell the user the result with its source. If it is not reached yet, schedule a "
         "follow_up and write at most one short line of progress, or nothing new to tell. "
-        "If it cannot be reached, say so and cancel_task."
+        "If it cannot be reached, say so and cancel_task. Write to the user in the "
+        "language and style of their own recent messages."
     )
 
 

@@ -437,7 +437,7 @@ class CancelTask(Tool[CancelArgs]):
         "its goal cannot be reached."
     )
     args = CancelArgs
-    risk = "WRITE"
+    risk = "NOTE"
     transactional = True
     timeout_s = 5.0
 

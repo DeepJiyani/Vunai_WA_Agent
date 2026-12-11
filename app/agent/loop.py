@@ -80,6 +80,11 @@ NUMBERS_NOTE = (
     "user's messages give. Write your reply again, and take every time, amount, ID and "
     "figure only from the tool results above."
 )
+PRICES_NOTE = (
+    "Your last reply gave the amounts {values} without any tool result behind them. "
+    "Prices and amounts change: look them up with a tool first, or write your reply "
+    "again without them."
+)
 
 # One model answer: the run's turns so far go in, with a note when it must answer in text
 # now (then the tools are switched off). The caller adds the prompt and the history.
@@ -386,7 +391,8 @@ class AgentLoop:
     def _fix_note(self, text: str) -> str | None:
         """What is wrong with a reply, as a note for the model; None if nothing is.
 
-        After a tool, every time, amount and ID needs a source. Always, a reply may not
+        After a tool, every time, amount and ID needs a source; without one, every amount
+        must come from the user or memory. Always, a reply may not
         claim it saved, forgot or will remind unless a done tool of this run did that.
         """
         notes: list[str] = []
@@ -400,6 +406,13 @@ class AgentLoop:
                     "A reply had %s time(s), amount(s) or ID(s) from nowhere", len(wrong)
                 )
                 notes.append(NUMBERS_NOTE.format(values=", ".join(v.text for v in wrong)))
+        else:
+            # No tool ran: an amount can only come from what the user or memory said (seen
+            # on 11 December: three hotels with prices, invented, without any search).
+            invented = self._amounts_without_tool(text)
+            if invented:
+                logger.warning("A reply had %s amount(s) and no tool", len(invented))
+                notes.append(PRICES_NOTE.format(values=", ".join(v.text for v in invented)))
         done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
         kinds = claims.false_claims(text, done)
         if kinds:
@@ -424,13 +437,15 @@ class AgentLoop:
         ``set_reminder`` had failed, twice in a row).
         """
         done = {c.call.name for s in self._steps for c in s.calls if c.status == "done"}
-        made_up = self._read_outside() and bool(self._web_figures_from_nowhere(text))
+        made_up = (self._read_outside() and bool(self._web_figures_from_nowhere(text))) or (
+            not self._done_outcomes() and bool(self._amounts_without_tool(text))
+        )
         if not claims.false_claims(text, done) and not made_up:
             return self._finished(status, self._sourced(self._corrected(text)), from_model=True)
         if made_up:
             # A figure about the world that no source gives is worse than no answer (seen
             # twice on 11 December: a diesel price in no source, after the rewrite too).
-            logger.warning("A web reply still had a figure from nowhere; a fixed text instead")
+            logger.warning("A reply still had a figure from nowhere; a fixed text instead")
         else:
             logger.warning("The reply still claimed an action no tool did; a fixed text instead")
         unfinished = self._finished(status, "", from_model=False)
@@ -438,6 +453,11 @@ class AgentLoop:
             fallback_text("model_failure", self._language), unfinished.reports, self._language
         )
         return dataclasses.replace(unfinished, text=text)
+
+    def _amounts_without_tool(self, text: str) -> list[number_check.Value]:
+        """The amounts of a reply that used no tool which the user and memory don't give."""
+        unsupported = number_check.unsupported(text, [self._known_text])
+        return [v for v in unsupported if v.kind == "amount"]
 
     def _web_figures_from_nowhere(self, text: str) -> list[number_check.Value]:
         """The amounts and figures of a web reply that no source gives (times and IDs

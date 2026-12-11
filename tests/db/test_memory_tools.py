@@ -247,7 +247,7 @@ async def test_the_users_tools_are_registered() -> None:
         "follow_up": "NOTE",
         "complete_task": "NOTE",
         "list_tasks": "READ",
-        "cancel_task": "WRITE",
+        "cancel_task": "NOTE",
     }
 
 
