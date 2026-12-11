@@ -41,6 +41,7 @@ from app.memory.embedder import Embedder
 from app.reminders.firing import FiringRules
 from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
+from app.vault.service import Vault, vault_problems
 from app.web.fetch import PageFetcher
 from app.web.search import TavilySearch
 from app.worker.chat_worker import ChatWorker, WorkerConfig
@@ -151,6 +152,9 @@ async def run(stop: asyncio.Event, *, host: str | None = None) -> None:
     try:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
+            problems = await vault_problems(conn, Vault.from_settings(settings))
+        if problems:
+            raise ConfigError("Cannot start:\n- " + "\n- ".join(problems))
         whatsapp = WhatsAppClient(settings, http)
         await _serve(settings, pool, whatsapp, http, stop, host or socket.gethostname())
     finally:

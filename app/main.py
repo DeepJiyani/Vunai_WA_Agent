@@ -16,11 +16,12 @@ from app.core.config import Settings, get_settings
 from app.core.constants import APP_NAME, APP_VERSION
 from app.core.exceptions import AppException
 from app.core.logging import get_logger, setup_logging
-from app.core.startup_checks import check_startup_config
+from app.core.startup_checks import ConfigError, check_startup_config
 from app.db.migrate import assert_schema_current
 from app.db.pool import API_SERVER_SETTINGS, create_pool
 from app.db.repos import heartbeats
 from app.schemas.common import ErrorDetail, StandardResponse, get_utc_now
+from app.vault.service import Vault, vault_problems
 
 logger = get_logger("app.main")
 
@@ -46,6 +47,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
+            problems = await vault_problems(conn, Vault.from_settings(settings))
+            if problems:
+                raise ConfigError("Cannot start:\n- " + "\n- ".join(problems))
             started_at = await conn.fetchval("SELECT now()")
         app.state.pool = pool
         app.state.services = services

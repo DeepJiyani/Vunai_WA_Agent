@@ -17,6 +17,7 @@ from app.db.repos import (
     outbound,
     reminders,
     tasks,
+    vault,
     web,
 )
 from app.db.repos.jobs import Job
@@ -78,10 +79,16 @@ async def housekeeping(
         )
         old_web = await web.delete_expired(conn)
         old_tasks = await tasks.delete_finished_older_than(conn, days=retention_days)
+        old_secrets = await vault.delete_expired(conn)
+        old_reads = await vault.delete_old_reads(conn, days=retention_days)
+        old_links = await conn.execute(
+            "DELETE FROM one_time_links WHERE expires_at < now() - interval '1 day'"
+        )
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
         "%s fixed texts, %s inbox entries without a message, %s agent runs, %s reminders "
-        "(stopped ones after %s days); %s expired web cache rows; %s finished tasks",
+        "(stopped ones after %s days); %s expired web cache rows; %s finished tasks; "
+        "%s unconfirmed or used secrets, %s secret-read records, %s old links",
         retention_days,
         old_messages,
         old_texts,
@@ -91,6 +98,9 @@ async def housekeeping(
         stopped_keep_days,
         old_web,
         old_tasks,
+        old_secrets,
+        old_reads,
+        old_links.split()[-1],
     )
     try:
         embedded = await embed_missing(pool, embedder)

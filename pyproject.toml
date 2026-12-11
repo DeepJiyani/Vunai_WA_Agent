@@ -17,6 +17,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "tzdata>=2026.6",
     "trafilatura>=2.4.0",
+    "cryptography>=44",
 ]
 
 [dependency-groups]

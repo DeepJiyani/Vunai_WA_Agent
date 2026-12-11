@@ -18,6 +18,7 @@ from app.integrations.llm_limiter import LlmLimiter
 from app.memory.embedder import Embedder
 from app.messaging.inbound import SaveOutcome, save_message
 from app.messaging.parse import InboundMessage
+from app.vault.service import Vault
 from app.worker.turn import TurnDeps, WhatsApp
 
 _ids = itertools.count(1)
@@ -36,6 +37,7 @@ async def incoming(
     waited_seconds: float = 10,
     expect: SaveOutcome = "saved",
     details: dict[str, Any] | None = None,
+    vault: Vault | None = None,
 ) -> str:
     """Save a message as the webhook would; returns its WhatsApp ID.
 
@@ -54,7 +56,7 @@ async def incoming(
         reply_to_wa_id=reply_to,
         details=details or {},
     )
-    saved = await save_message(pool, message)
+    saved = await save_message(pool, message, vault)
     assert saved.outcome == expect
     if saved.outcome == "saved":
         await pool.execute(
