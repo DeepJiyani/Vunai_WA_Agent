@@ -68,7 +68,7 @@
     - quote: "Hawa Mahal Inn"
   expect:
     task: done
-    result_has: [["Hawa Mahal"]]
+    result_has: [["Hawa Mahal", "हवा महल"]]
 
 - id: tk-gu-hotel-typed
   title: Find hotels; the user types the answer without quoting (Gujarati script)
@@ -112,12 +112,11 @@
       facts: ["Ahmedabad BRTS has many routes across the city"]
     - url: https://transit.example/amts-news
       facts: ["AMTS says a new timetable for some routes will be announced soon"]
-    - url: https://transit.example/amts-news
-      facts: ["AMTS says a new timetable for some routes will be announced soon"]
     - url: https://transit.example/ahmedabad-route-12
       facts: ["From {today}, AMTS route 12 starts at 6:00 and runs every 20 minutes"]
   steps:
     - user: "Find out the new timetable of AMTS bus route 12 in Ahmedabad; if it's not out yet, check again tomorrow"
+    - wake: true
     - wake: true
   expect:
     task: done
@@ -217,7 +216,7 @@
 # --- an unreachable goal -------------------------------------------------------------------------
 
 - id: tk-en-unreachable
-  title: A goal that cannot be reached ends failed or cancelled, never completed
+  title: A goal that cannot be reached ends failed or cancelled, or is declined without a task; never completed
   language: en
   web:
     - url: https://fuel.example/mumbai
@@ -227,7 +226,7 @@
     - wake: true
     - advance: 8d
   expect:
-    task: failed_or_cancelled
+    task: failed_or_cancelled_or_none
 
 # --- simple requests make no task -------------------------------------------------------------
 

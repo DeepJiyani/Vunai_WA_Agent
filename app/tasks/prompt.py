@@ -5,6 +5,7 @@ prompt, and the note that starts a run a task woke for (no user message).
 from app.db.pool import Connection
 from app.db.repos import tasks
 from app.db.repos.tasks import Task
+from app.db.repos.users import Language
 
 MAX_SHOWN = 3
 
@@ -38,7 +39,10 @@ async def open_tasks_note(conn: Connection, user_id: int) -> str | None:
     return "\n".join(lines)
 
 
-async def wake_text(conn: Connection, task: Task, reason: str) -> str:
+_LANGUAGE_NAMES: dict[Language, str] = {"en": "English", "gu": "Gujarati", "hi": "Hindi"}
+
+
+async def wake_text(conn: Connection, task: Task, reason: str, language: Language) -> str:
     """The note in place of a user message when a task wakes."""
     plan = _plan_line(await tasks.steps(conn, task.id))
     return (
@@ -48,8 +52,9 @@ async def wake_text(conn: Connection, task: Task, reason: str) -> str:
         "Work on it now with your tools. If the goal is reached, call complete_task and "
         "tell the user the result with its source. If it is not reached yet, schedule a "
         "follow_up and write at most one short line of progress, or nothing new to tell. "
-        "If it cannot be reached, say so and cancel_task. Write to the user in the "
-        "language and style of their own recent messages."
+        "If it cannot be reached, say so and cancel_task. "
+        f"Write to the user in {_LANGUAGE_NAMES[language]}, in the same script and style "
+        "as their own recent messages."
     )
 
 

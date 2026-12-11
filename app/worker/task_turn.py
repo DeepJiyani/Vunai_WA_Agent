@@ -82,7 +82,7 @@ async def handle(
 
     async with deps.pool.acquire() as conn:
         reason = await wake_reason(conn, user.id, event.kind, payload, task)
-        wake = await wake_text(conn, task, reason)
+        wake = await wake_text(conn, task, reason, language)
 
     async def build() -> agent_turn.FrozenPrompt:
         return await agent_turn.build_wake_prompt(deps, user, session, wake, task.goal)
