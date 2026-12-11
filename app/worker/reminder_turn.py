@@ -29,7 +29,7 @@ from app.db.repos.users import Language, User
 from app.messaging.content import Button, Content, Template, template_param
 from app.messaging.fallbacks import clock_time, language_for
 from app.messaging.outbound import Outbox
-from app.reminders.firing import DUE_EVENT, answer_key, go_on, schedule_occurrence
+from app.reminders.firing import DUE_EVENT, answer_key, go_on, snooze
 from app.reminders.schedule import to_local
 from app.reminders.texts import TextKey, text
 
@@ -226,7 +226,7 @@ async def _apply(
             return None  # pressed before
         return text("done", language)
     when = now.replace(microsecond=0) + SNOOZES[press.action]
-    await schedule_occurrence(conn, reminder, when, snoozed=True)
+    await snooze(conn, reminder, when)
     return text("snoozed", language, time=clock_time(when, reminder.timezone))
 
 

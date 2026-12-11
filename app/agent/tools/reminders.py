@@ -16,7 +16,7 @@ from app.agent.registry import NoArgs, Report, Tool, ToolContext, ToolOutput, To
 from app.db.pool import Connection
 from app.db.repos import reminders
 from app.db.repos.reminders import Reminder
-from app.reminders.firing import cancel_occurrence, schedule_occurrence
+from app.reminders.firing import cancel_occurrence, schedule_occurrence, snooze
 from app.reminders.heard import unclear
 from app.reminders.schedule import (
     Repeat,
@@ -118,8 +118,13 @@ class SetReminder(Tool[SetArgs]):
     async def apply(self, conn: Connection, ctx: ToolContext, args: SetArgs) -> ToolOutput:
         try:
             first_local = parse_local(args.at)
+            # The time may have been said just before ("search ... and remind me at 8 AM",
+            # then "yes, set it"): the user's own earlier messages count as heard.
             problem = unclear(
-                args.heard, ctx.user_text, local_date=first_local.date(), today=ctx.now.date()
+                args.heard,
+                f"{ctx.earlier_text}\n{ctx.user_text}",
+                local_date=first_local.date(),
+                today=ctx.now.date(),
             )
             if problem is not None:
                 raise ToolRefused(problem.code, problem.detail)
@@ -318,7 +323,7 @@ class SnoozeReminder(Tool[SnoozeArgs]):
         if reminder is None or reminder.status in ("cancelled", "stopped"):
             raise ToolRefused("not_found", "No such active reminder; nothing was snoozed.")
         when = ctx.now.replace(second=0, microsecond=0) + timedelta(minutes=args.minutes)
-        await schedule_occurrence(conn, reminder, when, snoozed=True)
+        await snooze(conn, reminder, when)
         written = describe(when, reminder.timezone)
         return ToolOutput(
             payload={"snoozed": True, "id": reminder.id, "text": reminder.text, "at": written},

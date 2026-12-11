@@ -1,5 +1,6 @@
 """The reminder tools against Postgres (D1, D6)."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -210,6 +211,38 @@ async def test_snooze_adds_one_occurrence(
     assert snoozed.payload["snoozed"] is True
     keys = await pending_keys(db)
     assert len(keys) == 2 and any(":snooze:" in key for key in keys)
+
+
+async def test_a_time_said_in_the_message_before_counts_as_heard(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    """11 December 2026: "search the weather and remind me at 8 AM" is answered with a
+    request to confirm; "yes, set that reminder" then has no time of its own."""
+    user = await active_user(db, PHONE)
+    args = SetArgs(text="Carry an umbrella", at=at(timedelta(days=1)), heard="8 AM")
+    alone = replace(ctx(worker_pool, user.id), user_text="Yes, set that reminder")
+    with pytest.raises(ToolRefused) as refused:
+        async with db.transaction():
+            await SetReminder().apply(db, alone, args)
+    assert refused.value.code in ("time_not_heard", "hour_missing")
+    after = replace(alone, earlier_text="Check the weather and remind me at 8 AM tomorrow")
+    async with db.transaction():
+        out = await SetReminder().apply(db, after, args)
+    assert out.report is not None and out.report.action == "reminder_set"
+
+
+async def test_snooze_moves_a_one_off_that_has_not_fired(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    user = await active_user(db, PHONE)
+    out = await set_one(db, worker_pool, user.id)
+    _, snoozed = await apply(
+        db, worker_pool, user.id, SnoozeReminder(), SnoozeArgs(id=out.payload["id"], minutes=60)
+    )
+    assert snoozed.payload["snoozed"] is True
+    assert len(await pending_keys(db)) == 1  # moved, not added
+    listed = await reminders.list_for_user(db, user.id)
+    assert [r.id for r in listed] == [out.payload["id"]]
 
 
 async def test_a_turn_where_the_model_sets_a_reminder(

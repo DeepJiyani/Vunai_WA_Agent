@@ -14,7 +14,7 @@ completion (``app/scheduler/jobs_loop.py``). There, with the reminder row locked
 The chat worker then sends the reminder with the usual send protocol.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -73,6 +73,23 @@ async def cancel_occurrence(conn: Connection, reminder: Reminder) -> None:
     """Drop the pending job of the reminder's next occurrence, if it has one."""
     if reminder.next_at is not None:
         await jobs.cancel_pending(conn, job_key(reminder.id, reminder.next_at))
+
+
+async def snooze(conn: Connection, reminder: Reminder, when: datetime) -> None:
+    """Remind once more at ``when``.
+
+    A repeat keeps its own schedule and gets one extra occurrence. A one-off has fired
+    and is finished, so it is reopened for ``when``: it shows in the list, it can be
+    cancelled, and it finishes again when it fires. (Seen on 11 December 2026: a
+    snoozed one-off sent its second reminder, but "what reminders do I have?" said
+    there were none.) A second snooze replaces the first.
+    """
+    if reminder.repeat.repeats:
+        await schedule_occurrence(conn, reminder, when, snoozed=True)
+        return
+    await cancel_occurrence(conn, reminder)
+    await reminders.set_next(conn, reminder.id, when, status="active")
+    await schedule_occurrence(conn, replace(reminder, next_at=when), when)
 
 
 async def reminder_job(pool: asyncpg.Pool, job: Job, *, rules: FiringRules) -> Finish:

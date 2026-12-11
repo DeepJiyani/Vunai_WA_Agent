@@ -185,6 +185,7 @@ async def model_reply(
             timezone=user.timezone,
             user_text=typed,
             private_text="\n".join(filter(None, [prompt.memory, user.phone])),
+            earlier_text="\n".join(m.content for m in prompt.history[-6:] if m.role == "user"),
         ),
         language=language,
         limits=deps.agent_limits,

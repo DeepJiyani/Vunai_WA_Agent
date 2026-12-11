@@ -36,14 +36,18 @@ class Rig:
         await run_turn(turn_deps(self.pool, self.sender, self.model), claim)
 
     async def due(
-        self, user_id: int, ago: timedelta = timedelta(seconds=5), text: str = "Take the medicine"
+        self,
+        user_id: int,
+        ago: timedelta = timedelta(seconds=5),
+        text: str = "Take the medicine",
+        repeat: Repeat = Repeat("daily"),
     ) -> Reminder:
         """A reminder whose occurrence has just fired."""
         now = await value(self.db, "SELECT now()")
         due = (now - ago).replace(microsecond=0)
         reminder = await reminders.add(
             self.db, user_id=user_id, text=text, timezone=TZ,
-            first_local=to_local(due, TZ), repeat=Repeat("daily"), next_at=due,
+            first_local=to_local(due, TZ), repeat=repeat, next_at=due,
         )  # fmt: skip
         payload = {"reminder_id": reminder.id, "due_at": due.isoformat(), "snoozed": False}
         async with self.pool.acquire() as conn, conn.transaction():
@@ -119,7 +123,52 @@ async def test_done_is_marked_once_and_hidden_from_the_model(
     assert await value(db, "SELECT count(*) FROM messages WHERE type = 'command'") == 2
 
 
-async def test_snooze_schedules_one_more_occurrence(
+async def test_snooze_reopens_a_one_off_for_ten_minutes(
+    db: asyncpg.Connection, worker_pool: asyncpg.Pool
+) -> None:
+    """Seen on 11 December 2026: the snoozed reminder came, but the list said there were
+    none and it could not be cancelled, because the one-off stayed finished."""
+    user = await active_user(db, PHONE)
+    rig = Rig(db, worker_pool)
+    reminder = await rig.due(user.id, repeat=Repeat("none"))
+    await rig.turn(user.id)
+    occurrence = await rig.occurrence_id()
+    press = {"reply_id": f"rem:{occurrence}:s10", "reply_type": "button_reply"}
+    await incoming(worker_pool, PHONE, "Snooze 10 min", type="interactive", details=press)
+    await rig.turn(user.id)
+
+    assert rig.sender.sent[-1].body.startswith("Okay, you will be reminded again at ")
+    jobs_ = await db.fetch(
+        "SELECT due_at FROM jobs WHERE status = 'pending' AND dedupe_key LIKE $1",
+        f"reminder:{reminder.id}:%",
+    )
+    assert len(jobs_) == 1
+    now = await value(db, "SELECT now()")
+    assert timedelta(minutes=9) < jobs_[0]["due_at"] - now <= timedelta(minutes=10)
+    reopened = await reminders.get(db, reminder.id)
+    assert reopened is not None and reopened.status == "active"
+    assert reopened.next_at == jobs_[0]["due_at"]
+    assert [r.id for r in await reminders.list_for_user(db, user.id)] == [reminder.id]
+    # Pressing Snooze again moves it: still one pending job.
+    await incoming(
+        worker_pool,
+        PHONE,
+        "Snooze 1 hour",
+        type="interactive",
+        details={"reply_id": f"rem:{occurrence}:s60", "reply_type": "button_reply"},
+    )
+    await rig.turn(user.id)
+    assert (
+        await value(
+            db,
+            "SELECT count(*) FROM jobs WHERE status = 'pending' AND dedupe_key LIKE $1",
+            f"reminder:{reminder.id}:%",
+        )
+        == 1
+    )
+
+
+async def test_snooze_gives_a_repeat_one_extra_occurrence(
     db: asyncpg.Connection, worker_pool: asyncpg.Pool
 ) -> None:
     user = await active_user(db, PHONE)
@@ -130,15 +179,15 @@ async def test_snooze_schedules_one_more_occurrence(
     press = {"reply_id": f"rem:{occurrence}:s10", "reply_type": "button_reply"}
     await incoming(worker_pool, PHONE, "Snooze 10 min", type="interactive", details=press)
     await rig.turn(user.id)
-
-    assert rig.sender.sent[-1].body.startswith("Okay, you will be reminded again at ")
     snoozes = await db.fetch(
-        "SELECT due_at, payload FROM jobs WHERE status = 'pending' AND dedupe_key LIKE $1",
+        "SELECT payload FROM jobs WHERE status = 'pending' AND dedupe_key LIKE $1",
         f"reminder:{reminder.id}:snooze:%",
     )
     assert len(snoozes) == 1 and snoozes[0]["payload"]["snoozed"] is True
-    now = await value(db, "SELECT now()")
-    assert timedelta(minutes=9) < snoozes[0]["due_at"] - now <= timedelta(minutes=10)
+    assert (
+        await value(db, "SELECT count(*) FROM jobs WHERE status = 'pending' AND kind = 'reminder'")
+        == 2
+    )  # the series goes on
 
 
 async def test_a_press_on_a_cancelled_reminder_says_it_is_not_active(

@@ -64,6 +64,7 @@ class ToolContext:
     run: RunView = RunView()
     user_text: str = ""  # the user's messages of this turn
     private_text: str = ""  # what the bot knows of the user: must not leave in a query
+    earlier_text: str = ""  # the user's own messages just before this turn
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class ToolScope:
     timezone: str
     user_text: str = ""  # the user's messages of this turn
     private_text: str = ""  # what the bot knows of the user (facts, phone)
+    earlier_text: str = ""  # the user's own messages just before this turn
 
     def for_call(self, key: UUID, run: RunView | None = None) -> "ToolContext":
         return ToolContext(
@@ -89,6 +91,7 @@ class ToolScope:
             run=run or RunView(),
             user_text=self.user_text,
             private_text=self.private_text,
+            earlier_text=self.earlier_text,
         )
 
 
