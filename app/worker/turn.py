@@ -33,7 +33,17 @@ from app.memory.sessions import attach_messages
 from app.messaging import fallbacks
 from app.messaging.outbound import Outbox, Sender
 from app.tasks import ops as task_ops
-from app.worker import agent_turn, command_turn, reminder_turn, routing, session_work, task_turn
+from app.vault.google import GoogleAccess
+from app.vault.service import Vault
+from app.worker import (
+    agent_turn,
+    command_turn,
+    reminder_turn,
+    routing,
+    session_work,
+    task_turn,
+    vault_turn,
+)
 from app.worker.commit import commit_answer
 
 logger = get_logger("worker.turn")
@@ -72,6 +82,8 @@ class TurnDeps:
     agent_limits: Limits = Limits()
     now: Callable[[], datetime] = _utc_now
     update_template: str = ""  # tells a user a task result waits (empty: none yet)
+    vault: Vault | None = None  # secrets (Phase 7); None: VAULT_MASTER_KEY is not set
+    google: GoogleAccess | None = None  # the Google sign-in; None: no Google client
 
 
 async def run_turn(deps: TurnDeps, claim: Claim) -> float:
@@ -135,6 +147,9 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     # Due reminders, button presses, answers to a task's question and approvals are
     # code's work, done before the rest.
     done_by_code = await reminder_turn.handle(deps, claim, user, outbox, batch, inbound)
+    done_by_code |= await vault_turn.handle(
+        deps, claim, user, outbox, [e for e in batch if e.id not in done_by_code], inbound
+    )
     rest = [e for e in batch if e.id not in done_by_code]
     done_by_code |= await routing.handle(deps, claim, user, outbox, rest, inbound)
     if done_by_code:

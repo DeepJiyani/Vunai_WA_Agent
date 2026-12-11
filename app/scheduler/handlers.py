@@ -33,6 +33,7 @@ from app.reminders.firing import (
 from app.scheduler.jobs_loop import Finish, Handler
 from app.tasks import ops as task_ops
 from app.tasks.jobs import approval_expire_job, task_expire_job, task_wake_job
+from app.vault import confirm as vault_confirm
 
 logger = get_logger("scheduler.handlers")
 
@@ -136,4 +137,5 @@ def handlers(
         task_ops.WAKE_JOB: task_wake_job,
         task_ops.EXPIRE_JOB: task_expire_job,
         task_ops.APPROVAL_EXPIRE_JOB: approval_expire_job,
+        vault_confirm.EXPIRE_JOB: vault_confirm.expire_job,
     }

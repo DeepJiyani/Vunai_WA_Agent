@@ -41,6 +41,7 @@ from app.memory.embedder import Embedder
 from app.reminders.firing import FiringRules
 from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
+from app.vault.google import GoogleAccess
 from app.vault.service import Vault, vault_problems
 from app.web.fetch import PageFetcher
 from app.web.search import TavilySearch
@@ -76,6 +77,7 @@ def turn_deps(
     model = FAKE_MODEL if fake else settings.AGENT_MODEL
     client = model_client(settings)
     limiter = LlmLimiter(pool, settings.LLM_LIMITS)
+    vault = Vault.from_settings(settings)
     embedder = Embedder(
         client=client,
         limiter=limiter,
@@ -101,6 +103,10 @@ def turn_deps(
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,
         ),
         update_template=settings.UPDATE_TEMPLATE,
+        vault=vault,
+        google=GoogleAccess(http, settings, vault)
+        if vault is not None and http is not None and settings.GOOGLE_CLIENT_ID
+        else None,
     )
 
 

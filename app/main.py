@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.api.pages import router as pages_router
 from app.api.router import api_router
 from app.bootstrap import build_services, close_services
 from app.core.config import Settings, get_settings
@@ -163,6 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Mount API routers
     application.include_router(api_router)
+    application.include_router(pages_router)  # one-time-link pages (Phase 7)
 
     return application
 
