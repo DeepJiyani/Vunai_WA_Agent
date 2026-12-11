@@ -42,6 +42,7 @@ from app.worker import (
     routing,
     session_work,
     task_turn,
+    undo_turn,
     vault_turn,
 )
 from app.worker.commit import commit_answer
@@ -148,6 +149,9 @@ async def run_turn(deps: TurnDeps, claim: Claim) -> float:
     # code's work, done before the rest.
     done_by_code = await reminder_turn.handle(deps, claim, user, outbox, batch, inbound)
     done_by_code |= await vault_turn.handle(
+        deps, claim, user, outbox, [e for e in batch if e.id not in done_by_code], inbound
+    )
+    done_by_code |= await undo_turn.handle(
         deps, claim, user, outbox, [e for e in batch if e.id not in done_by_code], inbound
     )
     rest = [e for e in batch if e.id not in done_by_code]

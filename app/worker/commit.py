@@ -13,13 +13,31 @@ from typing import TYPE_CHECKING, cast
 from app.agent import approvals as approval_flow
 from app.agent.loop import Proposal
 from app.db.pool import Connection
-from app.db.repos import agent_runs, approvals, conversations, events, messages, outbound, tasks
+from app.db.repos import (
+    agent_runs,
+    approvals,
+    conversations,
+    events,
+    messages,
+    outbound,
+    tasks,
+    undo,
+)
 from app.db.repos.conversations import Claim
 from app.db.repos.outbound import Kind
 from app.db.repos.tasks import Input
 from app.db.repos.users import Language
-from app.messaging.content import MAX_BUTTON_TITLE, MAX_BUTTONS, Button, Content, ListMenu, ListRow
+from app.messaging.content import (
+    MAX_BODY,
+    MAX_BUTTON_TITLE,
+    MAX_BUTTONS,
+    Button,
+    Content,
+    ListMenu,
+    ListRow,
+)
 from app.tasks.texts import text
+from app.vault.texts import text as vault_text
 from app.worker import agent_turn
 
 if TYPE_CHECKING:
@@ -70,6 +88,11 @@ async def commit_answer(
             task_id = run.task_id
         await agent_turn.close_open_run(conn, claim.user_id, run_end)
         drafts: list[int] = []
+        undos = await undo.take_unoffered(conn, claim.user_id)
+        reply_content = None
+        if body is not None and kind == "reply" and len(undos) == 1 and len(body) <= MAX_BODY:
+            reply_content = Content(buttons=(undo_button(undos[0], language),))
+            undos = []
         if body is not None:
             # Fixed texts are not part of the chat history the model sees.
             message_id = None
@@ -83,7 +106,22 @@ async def commit_answer(
                 )
             drafts.append(
                 await outbound.create_draft(
-                    conn, user_id=claim.user_id, kind=kind, body=body, message_id=message_id
+                    conn,
+                    user_id=claim.user_id,
+                    kind=kind,
+                    body=body,
+                    message_id=message_id,
+                    content=reply_content,
+                )
+            )
+        for offer in undos:  # several changes, or a reply too long for a button
+            drafts.append(
+                await outbound.create_draft(
+                    conn,
+                    user_id=claim.user_id,
+                    kind="notice",
+                    body=vault_text("undo_offer", language, label=offer.label),
+                    content=Content(buttons=(undo_button(offer, language),)),
                 )
             )
         drafts += await _questions(conn, claim.user_id, language, session_id)
@@ -161,3 +199,7 @@ async def _approvals(
         )
         drafts.append(draft)
     return drafts
+
+
+def undo_button(offer: undo.Undo, language: str) -> Button:
+    return Button(f"und:{offer.id}", vault_text("button_undo", language))

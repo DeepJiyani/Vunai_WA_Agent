@@ -23,6 +23,7 @@ import httpx
 from app.agent.firewall import Firewall
 from app.agent.loop import Limits
 from app.agent.tools import default_registry
+from app.agent.tools.calendar import CalendarAccess
 from app.agent.tools.web import WebAccess
 from app.bot.prompt_loader import load_prompt
 from app.core import crash_points
@@ -78,6 +79,11 @@ def turn_deps(
     client = model_client(settings)
     limiter = LlmLimiter(pool, settings.LLM_LIMITS)
     vault = Vault.from_settings(settings)
+    google = (
+        GoogleAccess(http, settings, vault)
+        if vault is not None and http is not None and settings.GOOGLE_CLIENT_ID
+        else None
+    )
     embedder = Embedder(
         client=client,
         limiter=limiter,
@@ -97,16 +103,18 @@ def turn_deps(
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
-        registry=default_registry(embedder, web_access(settings, http, client, limiter, fake)),
+        registry=default_registry(
+            embedder,
+            web_access(settings, http, client, limiter, fake),
+            calendar=CalendarAccess(google, settings.UNDO_MINUTES) if google else None,
+        ),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,
         ),
         update_template=settings.UPDATE_TEMPLATE,
         vault=vault,
-        google=GoogleAccess(http, settings, vault)
-        if vault is not None and http is not None and settings.GOOGLE_CLIENT_ID
-        else None,
+        google=google,
     )
 
 

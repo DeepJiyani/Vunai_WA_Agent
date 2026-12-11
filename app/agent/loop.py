@@ -513,16 +513,25 @@ class AgentLoop:
             for c in step.calls:
                 if call is not None and (c.step, c.position) >= (call.step, call.position):
                     return False
-                if c.status != "rejected" and self._untrusted(c.call.name):
+                if self._taints(c):
                     return True
         return False
+
+    def _taints(self, c: JournalCall) -> bool:
+        """A web call that was not refused, or a done call whose result says it holds
+        outside text (Phase 7: a calendar invitation from someone else)."""
+        if c.status != "rejected" and self._untrusted(c.call.name):
+            return True
+        return c.outcome is not None and c.outcome.status == "done" and _says_outside(c.outcome)
 
     def _web_outcomes(self) -> list[Outcome]:
         return [
             c.outcome
             for s in self._steps
             for c in s.calls
-            if c.outcome is not None and c.outcome.status == "done" and self._untrusted(c.call.name)
+            if c.outcome is not None
+            and c.outcome.status == "done"
+            and (self._untrusted(c.call.name) or _says_outside(c.outcome))
         ]
 
     def _read_outside(self) -> bool:
@@ -614,3 +623,8 @@ def _failure(tool: Tool[Any], exc: Exception, *, effect_possible: bool) -> Outco
             "unknown", code, f"{detail} It may or may not have acted; do not try it again."
         )
     return Outcome.error("failed", code, f"{detail} Nothing was changed.")
+
+
+def _says_outside(outcome: Outcome) -> bool:
+    output = outcome.for_model.get("output")
+    return isinstance(output, dict) and output.get("from_outside") is True

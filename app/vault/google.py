@@ -8,9 +8,11 @@ marks the account expired: Google ends a test app's sign-in after 7 days.
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
+import asyncpg
 import httpx
 
 from app.core.config import Settings
@@ -49,7 +51,13 @@ class GoogleAccess:
         )
 
     async def access_token(
-        self, conn: Connection, user_id: int, *, tool: str, run_id: int | None = None
+        self,
+        conn: Connection,
+        user_id: int,
+        *,
+        tool: str,
+        run_id: int | None = None,
+        force: bool = False,
     ) -> str:
         """A working access token for the user's Google account.
 
@@ -62,7 +70,7 @@ class GoogleAccess:
         if account.status == "expired":
             raise NotConnected(expired=True)
         tokens = await self.tokens(conn, user_id, account.vault_item_id, tool=tool, run_id=run_id)
-        if tokens.fresh():
+        if tokens.fresh() and not force:
             return tokens.access_token
         try:
             tokens = await google_oauth.refresh(self.http, self.settings, tokens)
@@ -92,3 +100,22 @@ class GoogleAccess:
     async def revoke(self, tokens: Tokens | None) -> None:
         if tokens is not None:
             await google_oauth.revoke(self.http, self.settings, tokens)
+
+    def token_source(
+        self, pool: asyncpg.Pool, user_id: int, *, tool: str, run_id: int | None = None
+    ) -> Callable[[bool], Awaitable[str]]:
+        """What an API client calls for a token; ``force`` asks for a refreshed one. An
+        expiry found here is committed before NotConnected goes up."""
+
+        async def get(force: bool) -> str:
+            failed: NotConnected | None = None
+            async with pool.acquire() as conn, conn.transaction():
+                try:
+                    return await self.access_token(
+                        conn, user_id, tool=tool, run_id=run_id, force=force
+                    )
+                except NotConnected as exc:
+                    failed = exc
+            raise failed
+
+        return get

@@ -26,6 +26,8 @@ TextKey = Literal[
     "button_undo",
     "undone",
     "undo_late",
+    "undo_offer",
+    "undo_failed",
     # pages
     "page_title_google",
     "page_title_login",
@@ -113,6 +115,16 @@ TEXTS: dict[TextKey, dict[Language, str]] = {
         "en": "This can no longer be undone.",
         "gu": "હવે આ પાછું કરી શકાય નહીં.",
         "hi": "अब इसे वापस नहीं किया जा सकता।",
+    },
+    "undo_offer": {
+        "en": "You can undo this: {label}",
+        "gu": "આ પાછું કરી શકાય છે: {label}",
+        "hi": "इसे वापस किया जा सकता है: {label}",
+    },
+    "undo_failed": {
+        "en": "This could not be undone just now. Please try again in a minute.",
+        "gu": "આ અત્યારે પાછું થઈ શક્યું નહીં. થોડી વાર પછી ફરી પ્રયાસ કરજો.",
+        "hi": "यह अभी वापस नहीं हो सका। थोड़ी देर बाद फिर से कोशिश कीजिए।",
     },
     # --- the web pages ---
     "page_title_google": {

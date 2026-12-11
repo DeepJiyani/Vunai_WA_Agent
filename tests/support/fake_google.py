@@ -11,6 +11,7 @@ import base64
 import json
 import secrets
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -66,7 +67,79 @@ class FakeGoogle:
         return self.api(request, path)
 
     def api(self, request: httpx.Request, path: str) -> httpx.Response:
-        """Calendar and Gmail (filled in by later build steps)."""
+        if path.startswith("/calendar/v3/"):
+            return self._calendar(request, path.removeprefix("/calendar/v3"))
+        if path.startswith("/gmail/v1/users/me/"):
+            return self.gmail(request, path.removeprefix("/gmail/v1/users/me"))
+        return httpx.Response(404, json={"error": {"code": 404}})
+
+    def gmail(self, request: httpx.Request, path: str) -> httpx.Response:
+        """Gmail (filled in by the Gmail build step)."""
+        return httpx.Response(404, json={"error": {"code": 404}})
+
+    # --- Calendar ---
+
+    def add_event(
+        self, title: str, start: str, end: str, *, own: bool = True, organizer: str = "",
+        note: str = "", place: str = "", event_id: str | None = None,
+    ) -> str:  # fmt: skip
+        """An event already in the calendar; ``start``/``end`` in ISO form with an offset."""
+        event_id = event_id or secrets.token_hex(8)
+        self.events[event_id] = {
+            "id": event_id, "status": "confirmed", "summary": title, "description": note,
+            "location": place,
+            "start": {"dateTime": start}, "end": {"dateTime": end},
+            "organizer": {"self": own, "email": organizer or self.address},
+        }  # fmt: skip
+        return event_id
+
+    def _calendar(self, request: httpx.Request, path: str) -> httpx.Response:
+        events_path = "/calendars/primary/events"
+        if path == events_path and request.method == "GET":
+            params = request.url.params
+            low, high = _when(params["timeMin"]), _when(params["timeMax"])
+            items = [
+                e for e in self.events.values()
+                if e["status"] != "cancelled"
+                and _when(e["start"]["dateTime"]) < high and _when(e["end"]["dateTime"]) > low
+            ]  # fmt: skip
+            items.sort(key=lambda e: _when(e["start"]["dateTime"]))
+            return httpx.Response(200, json={"items": items})
+        if path == events_path and request.method == "POST":
+            body = json_of(request)
+            event_id = body.get("id") or secrets.token_hex(8)
+            if event_id in self.events:
+                return httpx.Response(409, json={"error": {"code": 409, "status": "duplicate"}})
+            body |= {
+                "id": event_id,
+                "status": "confirmed",
+                "organizer": {"self": True, "email": self.address},
+            }
+            self.events[event_id] = body
+            return httpx.Response(200, json=body)
+        if path == "/freeBusy":
+            body = json_of(request)
+            low, high = _when(body["timeMin"]), _when(body["timeMax"])
+            busy = [
+                {"start": e["start"]["dateTime"], "end": e["end"]["dateTime"]}
+                for e in self.events.values()
+                if e["status"] != "cancelled"
+                and _when(e["start"]["dateTime"]) < high and _when(e["end"]["dateTime"]) > low
+            ]  # fmt: skip
+            return httpx.Response(200, json={"calendars": {"primary": {"busy": busy}}})
+        if path.startswith(events_path + "/"):
+            event_id = path.removeprefix(events_path + "/")
+            event = self.events.get(event_id)
+            if event is None or event["status"] == "cancelled":
+                return httpx.Response(404 if event is None else 410, json={"error": {"code": 404}})
+            if request.method == "GET":
+                return httpx.Response(200, json=event)
+            if request.method == "PATCH":
+                event |= json_of(request)
+                return httpx.Response(200, json=event)
+            if request.method == "DELETE":
+                event["status"] = "cancelled"
+                return httpx.Response(204)
         return httpx.Response(404, json={"error": {"code": 404}})
 
     def _token(self, form: dict[str, list[str]]) -> httpx.Response:
@@ -99,3 +172,7 @@ def b64(text: str) -> str:
 
 def json_of(request: httpx.Request) -> dict[str, Any]:
     return json.loads(request.content or b"{}")
+
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(text)

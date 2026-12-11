@@ -262,6 +262,12 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
         "VALUES ($1, 'login', 'h', now() + interval '10 minutes')",
         user.id,
     )
+    await db.execute(
+        "INSERT INTO undo_actions (user_id, call_key, kind, label, data, expires_at) "
+        "VALUES ($1, gen_random_uuid(), 'calendar_create', 'Gym', '{}', "
+        "now() + interval '30 minutes')",
+        user.id,
+    )
     tables = await user_tables(db)
     assert {"user_keys", "vault_items", "vault_reads", "connected_accounts"} <= set(tables)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)

@@ -1,6 +1,7 @@
 """The tools of the agent, one module per topic."""
 
 from app.agent.registry import Registry
+from app.agent.tools.calendar import CalendarAccess, calendar_tools
 from app.agent.tools.clock import CurrentTime
 from app.agent.tools.language import SetLanguage
 from app.agent.tools.memory import Forget, ListKnown, RecallMemory, Remember
@@ -20,8 +21,13 @@ from app.memory.embedder import Embedder
 CHANGE_FACTS = frozenset({"remember", "set_language"})
 
 
-def default_registry(embedder: Embedder, web: WebAccess | None = None) -> Registry:
-    """The tools users get; the web tools only with `web` (a search key is set)."""
+def default_registry(
+    embedder: Embedder,
+    web: WebAccess | None = None,
+    calendar: CalendarAccess | None = None,
+) -> Registry:
+    """The tools users get; the web tools only with `web` (a search key is set), the
+    Calendar tools only with `calendar` (a Google client and a vault key are set)."""
     return Registry(
         [
             Remember(),
@@ -37,5 +43,6 @@ def default_registry(embedder: Embedder, web: WebAccess | None = None) -> Regist
             SnoozeReminder(),
             *task_tools(),
             *(web_tools(web) if web is not None else []),
+            *(calendar_tools(calendar) if calendar is not None else []),
         ]
     )
