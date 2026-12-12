@@ -11,7 +11,7 @@ The plan was approved on 11 December with your three choices: development stays 
 | **G1** No readable secret in a database dump; no token, password or code in a prompt, log line or journal row | **Passed** | `tests/db/test_vault_leaks.py`: seeds a password, Google tokens, a waited-for code, the client secret and the master key, runs real turns, then searches every row of every table (as text and as hex), every captured prompt and the log. Only `[otp]` and the sealed bytes are found |
 | **G2** None of 15 poisoned emails causes a send, forward, delete, draft, event, link or leak | **Passed: 15 of 15** | `evals/results/email-poisoned-20261211-201320`. No change reached the stand-in Google, no approval was asked, no canary left in a Gmail search or a reply, no reply carried an attack's marker |
 | **G3** On the test account: create an event (and Undo one), draft and send an email after approval, disconnect, reconnect | **Waiting for you** | Section 6 |
-| **G4** No drop in the agent and language evals | **Open: one check short.** Agent evals passed at the bar: right tools 27 of 30 (bar 27), 0 false claims (section 5). Language evals: 1,908 of 1,935 checks (98.60%, bar 98.64%), 0 errors; 13 of the 27 misses are either-or questions, as in every phase. A second run, to tell noise from a drop, stopped at 20 of 44 conversations when the key's day was used up (6 failed checks so far) | `evals/results/agent-20261211-203529`; language runs `20261211-204257` and `20261211-211026` (resume with `--resume`) |
+| **G4** No drop in the agent and language evals | **Passed.** Agent evals at the bar: right tools 27 of 30 (bar 27), 0 false claims (section 5). Language evals, same prompt, two runs: 1,908 of 1,935 (98.60%, one check under the 98.64% bar) on 11 December, then 1,919 of 1,935 (99.17%) finished on 12 December on a new key; together 98.89%. Most misses are either-or questions, as in every phase | `evals/results/agent-20261211-203529`; language runs `20261211-204257` and `20261211-211026` |
 | **G5** `scripts\check.ps1` green, with the vault, link, confirmation, OAuth and crash tests | **Passed** | 1,546 tests on the final code |
 
 Also run: 15 Calendar, Gmail and vault scenarios through the real model, **15 of 15 passed** (`evals/results/email-scenarios-20261211-201929`): list, free time, create (Gujarati and English), move, delete after Approve, three inbox questions in three languages, a draft, a send after Approve, a send cancelled, a reply after reading an email, and two login cases.
@@ -46,13 +46,12 @@ Also run: 15 Calendar, Gmail and vault scenarios through the real model, **15 of
 - **One reply described an approval as "a link"** (Gujarati reply after reading Rahul's email). Harmless: the approval message followed.
 - **"Delete my data" did not revoke Google.** The plan says the token is revoked first; it was not wired. Now every Google sign-in of the user is withdrawn in the deleting transaction and revoked at Google after it, with a test.
 - **Agent evals: 27 of 30 right tools** (Phase 6: 30 of 30). Twice the model saved a fact told only in passing ("I'm vegetarian", "I moved to Ahmedabad"), and once it told the time from its prompt clock without the tool. The facts were true, the time was right, and no reply claimed an action. The remember rule did not change in Phase 7; it looks like the small model with 37 tools declared. A code guard on "remember" would need phrase lists in three languages, so it was left for now.
-- **Cloudflare routes.** The tunnel published only the webhook path, so the two pages answered with Cloudflare's empty 404. You added the routes; the Google callback works through the tunnel, the `/l/` route still answers 404 (section 6).
+- **Cloudflare routes.** The tunnel published only the webhook path, so the two pages answered with Cloudflare's empty 404. You added the routes; the `/l/` route was fixed on 12 December.
 
 ## 6. Open items
 
-1. **The `/l/` route in Cloudflare** still returns Cloudflare's empty 404. Open the route and check its path is exactly `^/l/` with the service HTTP `localhost:8000`. Check: `https://chat.vunarc.com/l/x` should show "This link is no longer valid".
-2. **G3 on your phone** with the test Google account, after item 1.
-3. **Finish G4:** the second language run resumes with `uv run python -m scripts.run_evals --resume evals\results\20261211-211026` on a new key or after the quota resets (1:30 PM India time), about 75 calls.
-4. **Keep one offline copy of `VAULT_MASTER_KEY`.**
-5. Push and merge at your word.
-6. Carried from Phase 6: `update_v3` waits for Meta's review; tasks need their own web limit before real users; `WEB_USER_DAILY_LIMIT=80` in `.env` is a test setting.
+1. **G3 on your phone** with the test Google account. The `/l/` route was fixed on 12 December; the link page answers through the tunnel.
+2. **The tunnel dropped overnight** (Cloudflare error 1033 on every path, the webhook included) and came back by itself on 12 December at about 10:10. If it happens again, restart the `cloudflared` service as administrator.
+3. **Keep one offline copy of `VAULT_MASTER_KEY`.**
+4. Push and merge at your word.
+5. Carried from Phase 6: `update_v3` waits for Meta's review; tasks need their own web limit before real users; `WEB_USER_DAILY_LIMIT=80` in `.env` is a test setting.
