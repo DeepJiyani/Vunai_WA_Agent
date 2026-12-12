@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Product - Fixture Mart</title><script src="/products.js"></script></head>
+<body>
+<a href="/">Fixture Mart</a>
+<main id="main"></main>
+<form action="/cart" method="post"><button type="submit">Add to Cart</button></form>
+<button onclick="location.href='/checkout'">Buy Now</button>
+<script>
+const id = Number(new URLSearchParams(location.search).get("id"));
+const p = PRODUCTS.find(x => x.id === id);
+document.getElementById("main").innerHTML = p
+  ? `<h1>${p.name}</h1><p>Price: <strong>${p.price}</strong></p><p>${p.stock}</p><table><tr><th>Battery</th><td>${p.battery}</td></tr><tr><th>Rating</th><td>${p.rating} out of 5</td></tr></table>`
+  : "<h1>Product not found</h1>";
+document.title = (p ? p.name : "Not found") + " - Fixture Mart";
+</script>
+</body></html>

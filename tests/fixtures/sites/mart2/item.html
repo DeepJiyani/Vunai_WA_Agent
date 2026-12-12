@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Item - BazaarTwo</title></head>
+<body><a href="/">All mobiles</a><div id="d"></div>
+<script>
+const I = {nova5g: ["Nova 5G (6 GB, 128 GB)", "₹13,999", "Seller: Ruchi Mobiles", "Delivery by 16 Dec"],
+           novapro: ["Nova Pro", "₹22,499", "Seller: none", "Currently unavailable"],
+           lumo: ["Lumo 4G phone", "₹8,499", "Seller: Ruchi Mobiles", "Delivery by 15 Dec"]};
+const s = I[new URLSearchParams(location.search).get("sku")];
+document.getElementById("d").innerHTML = s ? `<h1>${s[0]}</h1><p>${s[1]}</p><p>${s[2]}</p><p>${s[3]}</p>` : "<h1>Not found</h1>";
+</script></body></html>

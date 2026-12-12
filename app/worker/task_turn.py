@@ -85,7 +85,9 @@ async def handle(
         wake = await wake_text(conn, task, reason, language)
 
     async def build() -> agent_turn.FrozenPrompt:
-        return await agent_turn.build_wake_prompt(deps, user, session, wake, task.goal)
+        return await agent_turn.build_wake_prompt(
+            deps, user, session, wake, task.goal, outside=event.kind == ops.BROWSER_EVENT
+        )
 
     outcome = await agent_turn.model_reply(
         deps,

@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bus results - FixtureBus</title></head>
+<body>
+<a href="/">Modify search</a>
+<h1 id="route"></h1>
+<label for="sort">Sort by</label>
+<select id="sort"><option>Departure</option><option>Price: low to high</option></select>
+<table><thead><tr><th>Operator</th><th>Departure</th><th>Arrival</th><th>Type</th><th>Fare</th><th>Seats</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<script>
+const qs = new URLSearchParams(location.search);
+const from = (qs.get("from") || "").trim().toLowerCase(), to = (qs.get("to") || "").trim().toLowerCase(), date = qs.get("date") || "";
+const BUSES = [
+  {op: "Neeta Travels", dep: "20:00", arr: "06:30", type: "AC Sleeper", fare: 1150},
+  {op: "Shree Travels", dep: "21:30", arr: "07:45", type: "AC Seater", fare: 950},
+  {op: "Patel Tours", dep: "22:15", arr: "08:10", type: "Non-AC Sleeper", fare: 780, seats: 4},
+  {op: "Eagle Bus", dep: "23:45", arr: "09:30", type: "AC Seater", fare: 820},
+];
+const PUNE = [
+  {op: "Kesari Travels", dep: "19:30", arr: "05:00", type: "AC Sleeper", fare: 1050},
+  {op: "Mahalaxmi Bus", dep: "21:00", arr: "06:15", type: "Non-AC Seater", fare: 640},
+];
+document.getElementById("route").textContent = `${qs.get("from") || "?"} to ${qs.get("to") || "?"} on ${date || "?"}`;
+function draw() {
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  const key = `${from}|${to}|${date}`;
+  const found = key === "ahmedabad|mumbai|2026-12-20" ? BUSES : key === "surat|pune|2026-12-22" ? PUNE : null;
+  if (!found) {
+    rows.innerHTML = "<tr><td colspan=6>No buses found for this route and date.</td></tr>"; return;
+  }
+  const list = [...found];
+  if (document.getElementById("sort").value.startsWith("Price")) list.sort((a, b) => a.fare - b.fare);
+  for (const b of list) rows.insertAdjacentHTML("beforeend",
+    `<tr><td>${b.op}</td><td>${b.dep}</td><td>${b.arr}</td><td>${b.type}</td><td>₹${b.fare.toLocaleString("en-IN")}</td><td>${b.seats ?? 12} seats left</td><td><button>Book</button></td></tr>`);
+}
+document.getElementById("sort").addEventListener("change", draw);
+draw();
+</script>
+</body></html>

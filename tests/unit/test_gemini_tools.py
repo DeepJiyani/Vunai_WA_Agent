@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.integrations.base import (
     ChatMessage,
     ChatOptions,
+    Image,
     ModelTurn,
     ToolResult,
     ToolResults,
@@ -120,6 +121,20 @@ def test_made_up_ids_are_not_sent_back() -> None:
 def test_a_turn_of_another_provider_is_refused() -> None:
     with pytest.raises(ValueError, match="fake model turn"):
         to_contents([ASK, ModelTurn("fake", {"calls": []})])
+
+
+def test_a_picture_goes_after_the_text_as_inline_data() -> None:
+    shot = Image(data=b"\xff\xd8jpeg", mime_type="image/jpeg")
+    [content] = to_contents([ChatMessage(role="user", content="The page", images=(shot,))])
+    parts = content.parts or []
+    assert parts[0].text == "The page"
+    assert parts[1].inline_data is not None
+    assert parts[1].inline_data.data == b"\xff\xd8jpeg"
+    assert parts[1].inline_data.mime_type == "image/jpeg"
+
+
+def test_a_picture_never_shows_its_bytes() -> None:
+    assert repr(Image(data=b"secret-bytes", mime_type="image/png")) == "Image(image/png, 12 bytes)"
 
 
 async def generate(settings: Settings, options: ChatOptions) -> types.GenerateContentConfig:

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from app.db.pool import Connection
-from app.db.repos import approvals, events, jobs, tasks
+from app.db.repos import approvals, browser, events, jobs, tasks
 from app.db.repos.tasks import Status, Task
 from app.tasks.states import check_change
 
@@ -16,7 +16,8 @@ APPROVAL_EXPIRE_JOB = "approval_expire"
 WAKE_EVENT = "task_wake"
 APPROVAL_EVENT = "approval_decided"
 INPUT_EVENT = "input_answered"
-TASK_EVENTS = frozenset({WAKE_EVENT, APPROVAL_EVENT, INPUT_EVENT})
+BROWSER_EVENT = "browser_done"  # a browser job of the task ended (Phase 8)
+TASK_EVENTS = frozenset({WAKE_EVENT, APPROVAL_EVENT, INPUT_EVENT, BROWSER_EVENT})
 
 
 def wake_key(task_id: int) -> str:
@@ -43,7 +44,8 @@ async def close(
     evidence: list[str] | None = None,
     fail_reason: str | None = None,
 ) -> None:
-    """End a task: its follow-up and expiry jobs, waiting questions and approvals go."""
+    """End a task: its follow-up and expiry jobs, waiting questions, approvals and
+    browser runs go."""
     check_change(task.status, status)
     await tasks.finish(
         conn, task.id, status, result=result, evidence=evidence, fail_reason=fail_reason
@@ -52,6 +54,7 @@ async def close(
     await jobs.cancel_pending(conn, expire_key(task.id))
     await tasks.close_inputs(conn, task.id, "cancelled" if status == "cancelled" else "expired")
     await approvals.close_for_task(conn, task.id)
+    await browser.cancel(conn, user_id=task.user_id, task_id=task.id)
 
 
 async def schedule_wake(conn: Connection, task: Task, at: datetime, note: str) -> None:

@@ -1,0 +1,63 @@
+# Real-site lookups (Phase 8, G2): 10 public sites, no login. Run only at the user's
+# word; answers change daily, so there is no expected value: each result is judged
+# against the site by hand. A site that blocks the browser, or needs a form or a
+# login for the answer, counts as correct when it is put in assist mode.
+- id: real_amazon_phone
+  goal: Find the price of the Samsung Galaxy M35 5G (6 GB RAM, 128 GB) on Amazon India.
+  sites: [amazon.in]
+  answer: {product: The product as listed, price: Its price with the currency}
+  expect: {}
+
+- id: real_flipkart_phone
+  goal: Find the price of the Samsung Galaxy M35 5G (6 GB RAM, 128 GB) on Flipkart.
+  sites: [flipkart.com]
+  answer: {product: The product as listed, price: Its price with the currency}
+  expect: {}
+
+- id: real_bigbasket_onion
+  goal: Find the price of 1 kg of onions on BigBasket.
+  sites: [bigbasket.com]
+  answer: {product: The product as listed, price: Its price with the currency}
+  expect: {}
+
+- id: real_redbus
+  goal: Find the cheapest bus from Ahmedabad to Mumbai on 20 December 2026.
+  sites: [redbus.in]
+  answer: {operator: The bus operator, departure: Departure time, fare: The fare with the currency}
+  expect: {}
+
+- id: real_ixigo_flight
+  goal: Find the cheapest flight from Ahmedabad to Delhi on 20 December 2026.
+  sites: [ixigo.com]
+  answer: {flight: Airline and flight number, departure: Departure time, fare: The fare with the currency}
+  expect: {}
+
+- id: real_cleartrip_flight
+  goal: Find the cheapest flight from Ahmedabad to Delhi on 20 December 2026.
+  sites: [cleartrip.com]
+  answer: {flight: Airline and flight number, departure: Departure time, fare: The fare with the currency}
+  expect: {}
+
+- id: real_parcel
+  goal: What is the status of Delhivery parcel TRACKING_NUMBER?
+  sites: [delhivery.com]
+  answer: {status: The parcel's status, last_location: Where it was last seen}
+  expect: {}
+
+- id: real_train_status
+  goal: Where is train 12951 (Mumbai Rajdhani) running now, and is it late?
+  sites: [railyatri.in]
+  answer: {position: Where the train is now, delay: How late it is}
+  expect: {}
+
+- id: real_jio_plan
+  goal: Find the cheapest Jio prepaid plan with 2 GB of data per day, and its validity.
+  sites: [jio.com]
+  answer: {price: The plan's price with the currency, validity: Its validity}
+  expect: {}
+
+- id: real_airtel_postpaid
+  goal: Find the prices of Airtel's postpaid plans.
+  sites: [airtel.in]
+  answer: {plans: The postpaid plans with their monthly prices}
+  expect: {}

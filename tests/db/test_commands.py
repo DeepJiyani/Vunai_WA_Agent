@@ -9,6 +9,7 @@ import pytest
 from app.db.repos import (
     agent_runs,
     approvals,
+    browser,
     conversations,
     memories,
     memory_embeddings,
@@ -268,7 +269,21 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
         "now() + interval '30 minutes')",
         user.id,
     )
+    browse = await browser.queue(
+        db,
+        user_id=user.id,
+        task_id=task.id,
+        goal="Cheapest bus",
+        sites=["redbus.in"],
+        answer_shape={"fare": "the fare"},
+        tool_key=uuid4(),
+    )
+    await browser.add_step(
+        db, run_id=browse.id, attempt=1, step=0, action="goto", args={},
+        url="https://redbus.in/", outcome="ok", note="Loaded.", latency_ms=1,
+    )  # fmt: skip
     tables = await user_tables(db)
+    assert {"browser_runs", "browser_steps"} <= set(tables)
     assert {"user_keys", "vault_items", "vault_reads", "connected_accounts"} <= set(tables)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)
     assert {"sessions", "memories", "memory_embeddings", "jobs"} <= set(tables)

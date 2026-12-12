@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FixtureMobile - Prepaid recharge plans</title></head>
+<body>
+<h1>Prepaid recharge plans</h1>
+<div role="tablist" aria-label="Plan types">
+  <button role="tab" aria-selected="true" data-tab="popular">Popular</button>
+  <button role="tab" aria-selected="false" data-tab="data">Data plans</button>
+  <button role="tab" aria-selected="false" data-tab="annual">Annual</button>
+</div>
+<div id="panel" role="tabpanel"></div>
+<script>
+const PLANS = {
+  popular: [["₹239", "1.5 GB/day", "28 days"], ["₹349", "2 GB/day", "28 days"], ["₹479", "1.5 GB/day", "56 days"]],
+  data: [["₹299", "2 GB/day", "28 days"], ["₹533", "2 GB/day", "56 days"], ["₹199", "1 GB/day", "23 days"]],
+  annual: [["₹2,999", "2.5 GB/day", "365 days"], ["₹1,899", "24 GB total", "336 days"]],
+};
+function show(tab) {
+  document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  document.getElementById("panel").innerHTML = "<table><tr><th>Price</th><th>Data</th><th>Validity</th><th></th></tr>" +
+    PLANS[tab].map(p => `<tr><td>${p[0]}</td><td>${p[1]}</td><td>${p[2]}</td><td><button>Recharge now</button></td></tr>`).join("") + "</table>";
+}
+document.querySelectorAll("[role=tab]").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
+show("popular");
+</script>
+</body></html>

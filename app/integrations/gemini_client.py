@@ -167,9 +167,12 @@ def to_contents(turns: Sequence[Turn]) -> list[types.Content]:
             ]
             contents.append(types.Content(role="user", parts=parts))
         else:
-            contents.append(
-                types.Content(role=_GEMINI_ROLES[turn.role], parts=[types.Part(text=turn.content)])
-            )
+            parts = [types.Part(text=turn.content)]
+            parts += [
+                types.Part.from_bytes(data=image.data, mime_type=image.mime_type)
+                for image in turn.images
+            ]
+            contents.append(types.Content(role=_GEMINI_ROLES[turn.role], parts=parts))
     return contents
 
 

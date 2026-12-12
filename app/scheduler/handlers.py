@@ -11,6 +11,7 @@ from app.core.logging import get_logger
 from app.db.pool import Connection
 from app.db.repos import (
     agent_runs,
+    browser,
     events,
     jobs,
     llm_calls,
@@ -86,11 +87,13 @@ async def housekeeping(
         old_links = await conn.execute(
             "DELETE FROM one_time_links WHERE expires_at < now() - interval '1 day'"
         )
+        old_browsing = await browser.delete_old(conn, days=retention_days)
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
         "%s fixed texts, %s inbox entries without a message, %s agent runs, %s reminders "
         "(stopped ones after %s days); %s expired web cache rows; %s finished tasks; "
-        "%s unconfirmed or used secrets, %s secret-read records, %s old links",
+        "%s unconfirmed or used secrets, %s secret-read records, %s old links, "
+        "%s browser runs",
         retention_days,
         old_messages,
         old_texts,
@@ -103,6 +106,7 @@ async def housekeeping(
         old_secrets,
         old_reads,
         old_links.split()[-1],
+        old_browsing,
     )
     try:
         embedded = await embed_missing(pool, embedder)

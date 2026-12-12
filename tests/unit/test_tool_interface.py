@@ -10,6 +10,7 @@ from app.integrations.base import (
     AIGenerationResult,
     ChatMessage,
     ChatOptions,
+    Image,
     ModelTurn,
     ToolResult,
     ToolResults,
@@ -111,6 +112,12 @@ def test_providers_without_tools_refuse_a_tool_turn() -> None:
     assert chat_only([HELLO], "claude") == [HELLO]
     with pytest.raises(ValueError, match="claude has no tool calling"):
         chat_only([HELLO, asking.model_turn], "claude")
+
+
+def test_providers_without_images_refuse_a_picture() -> None:
+    shot = ChatMessage(role="user", content="look", images=(Image(b"x", "image/png"),))
+    with pytest.raises(ValueError, match="openai has no image input"):
+        chat_only([shot], "openai")
 
 
 def test_tools_are_options() -> None:

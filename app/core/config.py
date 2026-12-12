@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_TOKEN_BUDGET: int = Field(
-        default=15000, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+        default=15500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
     )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
@@ -164,6 +164,30 @@ class Settings(BaseSettings):
         default=20, ge=0, description="Web calls (searches and pages) a user may cause a day"
     )
     WEB_PAGE_MAX_BYTES: int = Field(default=2_000_000, gt=0, description="Largest page body")
+    # --- The browser (Phase 8) -------------------------------------------------------
+    BROWSER_CONCURRENCY: int = Field(default=2, ge=1, le=4, description="Browsers at a time")
+    BROWSER_MAX_STEPS: int = Field(default=30, ge=1, le=60, description="Actions per run")
+    BROWSER_MAX_SECONDS: int = Field(
+        default=300, ge=30, le=900, description="Working time of a run"
+    )
+    BROWSER_MAX_CALLS: int = Field(default=25, ge=1, le=60, description="Model calls per run")
+    BROWSER_RUNS_PER_DAY: int = Field(
+        default=10, ge=0, description="Browser runs a user may start a day"
+    )
+    BROWSER_TRACE_DAYS: int = Field(default=7, ge=1, description="Days a run's trace is kept")
+    BROWSER_FIXTURES: bool = Field(
+        default=False, description="Send *.fixture.test to the local test sites (development)"
+    )
+    BROWSER_FIXTURE_PORT: int = Field(default=8765, gt=0, description="The fixture server's port")
+    BROWSER_FIXTURE_HOST: str = Field(
+        default="127.0.0.1", description="The fixture server's address (tests only)"
+    )
+    BROWSER_ENABLED: bool = Field(
+        default=False,
+        description="Give the agent the browse tool; only when the browser worker runs",
+    )
+    BROWSER_HEADED: bool = Field(default=False, description="Show the browser window (debugging)")
+
     WEB_FETCH_TIMEOUT_S: float = Field(default=10.0, gt=0, le=20, description="Whole fetch")
     WEB_TEXT_MAX_CHARS: int = Field(
         default=12_000, gt=0, description="Page text the firewall reads, at most"
@@ -282,6 +306,14 @@ class Settings(BaseSettings):
     def _no_fake_model_in_production(self) -> "Settings":
         if self.ENVIRONMENT == "production" and self.LLM_PROVIDER == "fake":
             raise ValueError("LLM_PROVIDER=fake is for tests and local runs, not production")
+        return self
+
+    @model_validator(mode="after")
+    def _no_fixture_sites_in_production(self) -> "Settings":
+        if self.ENVIRONMENT in ("production", "staging") and self.BROWSER_FIXTURES:
+            raise ValueError(
+                "BROWSER_FIXTURES sends test names to a local server; development only"
+            )
         return self
 
     @property

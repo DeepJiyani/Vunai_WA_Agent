@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FixtureCinema - Showtimes</title>
+<style>#overlay{position:fixed;inset:0;background:rgba(0,0,0,.6)}#box{position:fixed;top:30%;left:30%;background:#fff;padding:20px}</style></head>
+<body>
+<h1>Showtimes at FixtureCinema, Satellite</h1>
+<table><tr><th>Film</th><th>Times</th><th>Ticket</th></tr>
+<tr><td>River of Stars</td><td>12:30, 16:15, 21:40</td><td>₹220</td></tr>
+<tr><td>The Last Monsoon</td><td>13:00, 19:05</td><td>₹250</td></tr></table>
+<div id="overlay"></div>
+<div id="box" role="dialog" aria-label="Sign up"><p>Get offers in your inbox!</p>
+<label for="e">Email</label> <input id="e" type="email"> <button>Sign up</button>
+<button id="close" aria-label="Close">×</button></div>
+<script>
+document.getElementById("close").onclick = () => { document.getElementById("overlay").remove(); document.getElementById("box").remove(); };
+</script></body></html>

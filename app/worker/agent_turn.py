@@ -90,6 +90,7 @@ class FrozenPrompt:
     turn_hint: str
     history_overflowed: bool
     facts: str = ""  # the user's stored facts only: what a search may not carry (Phase 5)
+    outside: bool = False  # the prompt holds outside content (a browser result, Phase 8)
 
     def known_text(self) -> str:
         """What a reply may quote besides the tool results (the number check)."""
@@ -105,6 +106,7 @@ class FrozenPrompt:
             "turn_hint": self.turn_hint,
             "history_overflowed": self.history_overflowed,
             "facts": self.facts,
+            "outside": self.outside,
         }
 
     @classmethod
@@ -116,6 +118,7 @@ class FrozenPrompt:
             turn_hint=data["turn_hint"],
             history_overflowed=data["history_overflowed"],
             facts=data.get("facts", ""),
+            outside=data.get("outside", False),
         )
 
 
@@ -211,6 +214,7 @@ async def model_reply(
         limits=deps.agent_limits,
         known_text=prompt.known_text(),
         approvals=True,
+        outside_at_start=prompt.outside,
     )
     try:
         result = await loop.run()
@@ -298,10 +302,16 @@ async def _build_prompt(
 
 
 async def build_wake_prompt(
-    deps: "TurnDeps", user: User, session: Session | None, wake: str, recall_text: str
+    deps: "TurnDeps",
+    user: User,
+    session: Session | None,
+    wake: str,
+    recall_text: str,
+    *,
+    outside: bool = False,
 ) -> FrozenPrompt:
     """The prompt of a run a task woke for: the recent history, then the wake note in
-    the place of a user message."""
+    the place of a user message. ``outside``: the wake note carries outside content."""
     async with deps.pool.acquire() as conn:
         rows = await messages.open_history(conn, user.id)
         previous = await sessions.latest_summarised(conn, user.id)
@@ -324,6 +334,7 @@ async def build_wake_prompt(
     )
     return FrozenPrompt(
         now=now,
+        outside=outside,
         facts="\n".join([*recalled.profile, *recalled.memories]),
         history=[*built.history, ChatMessage("user", wake)],
         memory=built.memory_block,

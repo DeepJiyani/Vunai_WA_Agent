@@ -11,11 +11,21 @@ from app.db.repos.tasks import Status, Step
 # from -> the statuses it may move to
 LEGAL: dict[Status, frozenset[Status]] = {
     "active": frozenset(
-        {"waiting_user", "waiting_time", "waiting_approval", "done", "failed", "cancelled"}
+        {
+            "waiting_user",
+            "waiting_time",
+            "waiting_approval",
+            "waiting_browser",
+            "done",
+            "failed",
+            "cancelled",
+        }
     ),
     "waiting_user": frozenset({"active", "waiting_time", "failed", "cancelled"}),
     "waiting_time": frozenset({"active", "waiting_user", "failed", "cancelled"}),
     "waiting_approval": frozenset({"active", "failed", "cancelled"}),
+    # A browser job runs for it; its result (or failure) wakes it (Phase 8).
+    "waiting_browser": frozenset({"active", "failed", "cancelled"}),
     "done": frozenset(),
     "failed": frozenset(),
     "cancelled": frozenset(),

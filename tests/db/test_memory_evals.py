@@ -127,7 +127,9 @@ async def test_time_passes_for_every_stored_moment(
 
     age = await value(db, "SELECT now() - created_at FROM users")
     assert round(age.total_seconds() / 3600) == 36
-    assert round((await value(db, "SELECT now() - due_at FROM jobs")).total_seconds()) == 36 * 3600
+    # Seconds pass while every table is moved (more tables each phase): allow a minute.
+    job_age = (await value(db, "SELECT now() - due_at FROM jobs")).total_seconds()
+    assert abs(job_age - 36 * 3600) < 60
 
 
 async def test_a_scenario_runs_in_a_schema_of_its_own_that_is_dropped_afterwards(

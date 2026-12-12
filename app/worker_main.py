@@ -23,6 +23,7 @@ import httpx
 from app.agent.firewall import Firewall
 from app.agent.loop import Limits
 from app.agent.tools import default_registry
+from app.agent.tools.browse import Browse
 from app.agent.tools.calendar import CalendarAccess
 from app.agent.tools.gmail import MailAccess
 from app.agent.tools.vault import VaultAccess
@@ -121,6 +122,7 @@ def turn_deps(
             )
             if vault is not None and settings.PUBLIC_BASE_URL
             else None,
+            browse=Browse(settings.BROWSER_RUNS_PER_DAY) if settings.BROWSER_ENABLED else None,
         ),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,

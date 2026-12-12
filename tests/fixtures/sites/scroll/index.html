@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Used cars - FixtureCars</title></head>
+<body><h1>Used cars in Ahmedabad</h1><ol id="cars"></ol><p id="more">Loading more...</p>
+<script>
+const MODELS = ["Swift", "i20", "Baleno", "City", "Creta", "Nexon", "Venue", "Brezza", "Seltos", "Verna"];
+let shown = 0;
+function more() {
+  const list = document.getElementById("cars");
+  for (let i = 0; i < 10 && shown < 50; i++, shown++) {
+    const n = shown + 1;
+    const name = n === 43 ? "Tata Harrier 2021 (diesel)" : `${MODELS[shown % 10]} ${2015 + (shown % 8)}`;
+    const price = n === 43 ? "₹15,40,000" : `₹${(3 + (shown % 9)).toString()},${(10 + shown) % 100}0,000`;
+    list.insertAdjacentHTML("beforeend", `<li>${name}, ${price}</li>`);
+  }
+  if (shown >= 50) document.getElementById("more").textContent = "No more cars.";
+}
+more();
+window.addEventListener("scroll", () => {
+  if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 50) more();
+});
+</script></body></html>
