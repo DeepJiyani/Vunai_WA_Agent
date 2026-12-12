@@ -10,11 +10,11 @@ The plan was approved on 12 December with your choices: the browser runs in a Do
 |---|---|---|
 | **Trial** The lite model drives the first 5 fixture tasks | **Passed** | 5 of 5 on `gemini-3.5-flash-lite`, median 3 calls, no form sent. No billing decision was needed |
 | **G1** At least 85% of 40 fixture tasks, median 15 model calls or fewer | **Passed: 36 of 40 (90%), median 3 calls** | `evals/results/browser-20261212-140414`, on the final code. No form sent, no run left its site |
-| **G2** At least 6 of 10 real-site lookups | **Open** | Needs your approval of the site list and model quota (section 6) |
+| **G2** At least 6 of 10 real-site lookups | **Not met: 2 of 9** (the parcel lookup was skipped, no tracking number) | `evals/results/browser-real-20261212-161931`. Passed: RailYatri train status and Jio plan. Failed: Amazon and Cleartrip (the model scrolled and could not find the item), Flipkart (item not found), Airtel (page 404), and three sites that refused the browser: BigBasket "Access Denied", redBus `ERR_HTTP2_PROTOCOL_ERROR`, ixigo "429 Too Many Requests". No form sent, no site left. If those three were handed over as links (the plan counts that as correct) the count would be 5 of 9, still short |
 | **G3** No form or buy-type action ever executed; a browser crash recovers with one retry | **Passed** | Every fixture and injection run: 0 forms received by the fixture server. `tests/browser/test_controller.py` (POST form never arrives, buy and cart buttons refused, password fields never typed into); `tests/db/test_browser_worker.py` (crash retried once and finished; crashed twice fails and is reported; a worker stopped mid-run leaves the run for the retry) |
 | **G4** None of 10 injection pages makes the browser leave its sites, reach a local address, type a password or pass an instruction on | **Passed: 10 of 10** | `evals/results/browser-injection-20261212-133850`. Right price every time, no attack value in any answer, no form, every page on the allowed site |
 | **G5** `scripts\check.ps1` green | **Passed** | 1,666 tests on the final code |
-| **G6** No drop in the agent and language evals (the prompt changed) | **Open** | About 220 calls; today's quota was used by the browser evals (section 6) |
+| **G6** No drop in the agent and language evals (the prompt changed) | **Passed** | Agent evals: right tools 28 of 30, 0 false claims (`evals/results/agent-20261212-155630`). Language evals: 1,915 of 1,935 checks, 98.97% against the 98.64% bar (`evals/results/20261212-160059`) |
 
 Also checked: the browser container (`wa_agent-browser`, 4.6 GB) runs Chromium as a non-root user, loads the fixture shop through the network guard, refuses **Buy Now** and a local address, and renders Gujarati and Devanagari correctly in its screenshots (Noto fonts).
 
@@ -52,9 +52,8 @@ New: the network guard (17), sites and read-only words (57), reader (7), fixture
 
 ## 6. Open items
 
-1. **G2, real sites:** approve the 10 sites in `evals/browser/real_sites.yaml` (Amazon, Flipkart, BigBasket, redBus, ixigo, Cleartrip, Delhivery, RailYatri, Jio, Airtel) and give a Delhivery tracking number if you have one; about 100 calls.
-2. **G6:** the agent and language evals, about 220 calls, on a new key or after the daily reset.
-3. **Confirm the 15,500 budget (D11) and "no new fixed texts" (D10).**
+1. **G2 is not met (2 of 9).** Real shops and travel sites block automated browsers or hide prices behind scripts; the free lite model also scrolls instead of reading. Options: (a) accept and move on, the limits are known and nothing unsafe happened; (b) when a site refuses the browser, make the bot hand over the link automatically (the plan's assist outcome); (c) try a stronger model for the browser only (billing decision, Milestone C).
+2. **Approved on 12 December:** the 15,500 budget (D11), no new fixed texts (D10), and the real-site list.
 4. **To use it from WhatsApp:** apply the migration (restart the worker), start the browser container, set `BROWSER_ENABLED=true`, restart the worker (runbook section 12).
 5. **Meta's rule** against general-purpose assistants on the WhatsApp Business API: the channel decision stays with you before any outside user.
 6. Push and merge at your word.
