@@ -16,7 +16,14 @@ import asyncpg
 from app.db.pool import Connection
 
 Status = Literal[
-    "active", "waiting_user", "waiting_time", "waiting_approval", "done", "failed", "cancelled"
+    "active",
+    "waiting_user",
+    "waiting_time",
+    "waiting_approval",
+    "waiting_browser",
+    "done",
+    "failed",
+    "cancelled",
 ]
 FINISHED: tuple[Status, ...] = ("done", "failed", "cancelled")
 StepStatus = Literal["open", "done", "skipped"]

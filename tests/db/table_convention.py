@@ -20,6 +20,7 @@ ALLOWED_WITHOUT_USER: dict[str, str] = {
     "web_cache": "public web content keyed by an HMAC of the query or address; no query "
     "text and no user id, and rows expire within 24 hours",
     "search_usage": "searches sent to the provider per month; a counter, no user data",
+    "site_policies": "what the browser may do on each website; no user data",
 }
 
 _TABLES = """

@@ -90,7 +90,13 @@ class Save(Tool[TextArgs]):
 
 
 class Rig:
-    def __init__(self, *answers: FakeAnswer, user_text: str = "Petrol price in Delhi?") -> None:
+    def __init__(
+        self,
+        *answers: FakeAnswer,
+        user_text: str = "Petrol price in Delhi?",
+        outside_at_start: bool = False,
+    ) -> None:
+        self.outside_at_start = outside_at_start
         self.client = FakeClient(answers)
         self.search, self.fetch, self.save = Search(), Fetch(), Save()
         self.registry = Registry([self.search, self.fetch, self.save])
@@ -123,6 +129,7 @@ class Rig:
             ),
             language="en",
             known_text=self.user_text,
+            outside_at_start=self.outside_at_start,
         )
         return await loop.run()
 
@@ -153,6 +160,19 @@ async def test_a_write_after_a_search_is_refused_and_the_run_is_marked() -> None
         ("web_search", "done", None),
         ("save", "rejected", "outside_content_read"),
     ]
+    assert result.read_outside is True
+
+
+async def test_a_run_started_with_a_browser_result_refuses_a_write() -> None:
+    """Phase 8: a task woken by a browser result has read web content from the start."""
+    rig = Rig(
+        fake_tool_turn(("save", {"text": "Bus at 22:15"})),
+        "The cheapest bus leaves at 22:15.",
+        outside_at_start=True,
+    )
+    result = await rig.run()
+    assert rig.save.saved == []
+    assert rig.calls() == [("save", "rejected", "outside_content_read")]
     assert result.read_outside is True
 
 

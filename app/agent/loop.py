@@ -154,9 +154,13 @@ class AgentLoop:
         clock: Callable[[], float] = time.monotonic,
         known_text: str = "",
         approvals: bool = False,
+        outside_at_start: bool = False,
     ) -> None:
         """``known_text`` is what the reply may quote besides the tool results: the
-        user's messages, what the bot remembers and the date and time it was shown."""
+        user's messages, what the bot remembers and the date and time it was shown.
+        ``outside_at_start``: the run starts with outside content in its prompt (a
+        browser result, Phase 8), so it counts as having read the web from the start."""
+        self._outside_at_start = outside_at_start
         self._known_text = known_text
         self._approvals = approvals  # calls that need approval are frozen, not refused
         self._model = model
@@ -529,6 +533,8 @@ class AgentLoop:
     def _tainted_before(self, call: JournalCall | None) -> bool:
         """Whether a web call (not refused) came before ``call``, or anywhere in the run
         when ``call`` is None. Worked out from the journal, so the same after a restart."""
+        if self._outside_at_start:
+            return True
         for step in self._steps:
             for c in step.calls:
                 if call is not None and (c.step, c.position) >= (call.step, call.position):
@@ -555,7 +561,7 @@ class AgentLoop:
         ]
 
     def _read_outside(self) -> bool:
-        return bool(self._web_outcomes())
+        return self._outside_at_start or bool(self._web_outcomes())
 
     def _web_urls(self) -> list[str]:
         """The addresses the run's web results gave, in order."""
