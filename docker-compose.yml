@@ -24,5 +24,30 @@ services:
       timeout: 5s
       retries: 12
 
+  # The browser worker (Phase 8). Start with:  docker compose --profile browser up -d
+  browser:
+    profiles: ["browser"]
+    build:
+      context: .
+      dockerfile: docker/browser/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Only what the browser worker needs; no WhatsApp, Google or vault keys.
+    environment:
+      DATABASE_URL: postgresql://wa_agent:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/wa_agent
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      FIREWALL_MODEL: ${FIREWALL_MODEL:-gemini-3.5-flash-lite}
+      FIREWALL_FALLBACK_MODEL: ${FIREWALL_FALLBACK_MODEL:-}
+      BROWSER_FIXTURES: ${BROWSER_FIXTURES:-false}
+      BROWSER_FIXTURE_HOST: host.docker.internal
+      BROWSER_FIXTURE_PORT: ${BROWSER_FIXTURE_PORT:-8765}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "1gb"   # Chromium needs more shared memory than Docker's 64 MB
+
 volumes:
   pgdata: {}
