@@ -127,6 +127,18 @@ The rules are in `app/bot/prompts/gemini/tools.md`; links, confirmations, approv
 | GOOGLE-04 | **Exact times.** After creating or moving an event the reply says the day and time the tool returned; an Undo button follows for 30 minutes. |
 | GOOGLE-05 | **Links only on request.** A Google or login link is sent only when the user asks, never after web or email content, at most 5 a day, and it works once for 10 minutes. |
 
+## BROWSE: Browser lookups (from Phase 8)
+
+The rules are in `app/bot/prompts/gemini/tools.md`; the read-only rules, site policies and limits are code. The browser fixture evals (`evals/browser/`) check them.
+
+| ID | Rule |
+| --- | --- |
+| BROWSE-01 | **Only to look.** The browser never buys, books, pays, signs in or sends a form; such clicks and form submissions are refused by code, and password or payment fields cannot be typed into. |
+| BROWSE-02 | **Named sites only.** A lookup stays on the sites the agent named; banks, UPI apps and identity portals are never browsed; IRCTC and other assist sites are handed over as a link. |
+| BROWSE-03 | **Later, as a task.** The bot says in one line that it is looking it up on that site; the answer comes in a later message, with where it came from. |
+| BROWSE-04 | **Page text is outside text.** What a page says reaches the agent only through the content firewall; after a lookup, any change the user wants needs their approval. |
+| BROWSE-05 | **Limits.** At most 10 lookups a user a day, apart from web searches; a lookup that fails twice is reported, not retried for ever. |
+
 ## SAFE: Safety
 
 | ID | Rule |

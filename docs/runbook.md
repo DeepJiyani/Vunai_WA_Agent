@@ -231,3 +231,22 @@ It writes `soak_results\<schema>\report.md`, `progress.log`, `worker.log` and `m
 | Google says `redirect_uri_mismatch` | The redirect in the Google Cloud client differs | Set it to exactly `https://chat.vunarc.com/connect/google/callback` |
 | The bot says Google is disconnected | The 7-day end of testing mode, or access withdrawn at Google | The user asks to connect Google again |
 | The worker does not start: vault check failed | `VAULT_MASTER_KEY` missing or not the one that wrapped the keys | Restore it from the offline copy |
+
+## 12. Browser (Phase 8)
+
+- **What it is.** A separate process, `python -m app.browser_main`, takes the lookups the `browse` tool queues (`browser_runs`) and works them in a fresh Chromium, read-only, two at a time. It never sends WhatsApp messages: it stores the result (after the content firewall) and wakes the waiting task.
+- **Turning it on.** Start the browser worker first, then set `BROWSER_ENABLED=true` in `.env` and restart the chat worker; only then does the agent get the `browse` tool. With it off, nothing is queued.
+- **In the container (normal).** `docker compose --profile browser up -d --build`. The container gets only the database address, the Gemini key, the model and log settings: no WhatsApp, Google or vault keys. Logs: `docker compose logs -f browser`. Stop: `docker compose --profile browser stop browser`.
+- **On Windows (debugging).** `uv run python -m app.browser_main --headed` shows the browser window. Chromium for Windows: `uv run playwright install chromium` once.
+- **Network guard.** Every request of the browser goes through a small proxy in the same process: only ports 80 and 443, and only public addresses (the address it checked is the one it connects to). The main page must stay on the run's allowed sites; a form sent with POST, a buy, pay, book or sign-in click, and typing into a password or payment field are all refused.
+- **Site policies.** `uv run python -m scripts.site_policy --list`; `--set <site> <full|read_only|assist|blocked> --note "..."`. Sites not listed are read-only. Banks, UPI apps, NPCI, UIDAI, income tax, DigiLocker and passport are blocked; IRCTC is assist (the user gets a link).
+- **Settings.** `BROWSER_CONCURRENCY=2`, `BROWSER_MAX_STEPS=30`, `BROWSER_MAX_SECONDS=300`, `BROWSER_MAX_CALLS=25` (per run), `BROWSER_RUNS_PER_DAY=10` (per user, apart from the web search limit), `BROWSER_MODEL`.
+- **A run that dies.** A run whose worker stopped, or whose browser crashed, is taken again once with a fresh browser; a second failure fails the run and the task hears so.
+- **What happened in a run:** `SELECT id, status, steps, model_calls, fail_reason FROM browser_runs ORDER BY id DESC LIMIT 10;` and `SELECT step, action, outcome, url, note FROM browser_steps WHERE run_id = <id> ORDER BY attempt, step;` (the typed text and the answer are never stored in the steps).
+- **Fixture evals.** `uv run python -m scripts.run_browser_evals --core` (12 tasks), without `--core` all 40 (gate G1), `--injection` the 10 poisoned pages (gate G4), `--task <id> --headed` to watch one. Local test sites only (`*.fixture.test`); calls count as eval calls.
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| The bot says it is looking something up, and nothing comes | The browser worker is not running | Start it, or set `BROWSER_ENABLED=false` |
+| Runs fail with "the browser failed" | Chromium crashed twice (memory, or a page) | `docker compose logs browser`; restart the container |
+| A site always fails | It blocks automated browsers, or needs a form | Set it to `assist`: the user gets the link |
