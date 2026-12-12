@@ -57,6 +57,8 @@ A normal session costs its replies plus 2 utility calls and 1 embedding when it 
 
 **Phase 6.** Twenty-three tools are declared on every call (the ten task tools added): 3,938 input tokens, and the fixed prompt is 3,719 (measured with Gemini's counter on 11 December 2026). To keep about 1,750 tokens for recent messages the chat budget went from 10,500 to 12,750 input tokens (decision D11 in the Phase 6 plan). A task's runs carry its ID and count against its own budget of 40 model calls; a follow-up wakes it at most every 15 minutes. Approvals, button answers, STOP ALL and the update notice are code: no model call. The firewall now runs on `gemini-3.1-flash-lite`, which has its own 500 calls a day, and falls back to `gemini-3.5-flash-lite` when it is overloaded; a reply makes at most 3 web calls.
 
+**Phase 7.** Thirty-seven tools are declared on every call (five Calendar, four Gmail and five vault tools added): about 5,900 input tokens, and the fixed prompt is about 4,100 (measured with Gemini's counter on 11 December 2026). The chat budget went from 12,500 to 15,000 input tokens to keep room for recent messages. A Gmail search or read is one firewall call besides the agent's, as a web page is; Calendar calls, links, confirmations, Undo and the Sent-folder check after a crash are code: no model call.
+
 ## 3. Smoke test results
 
 `python -m scripts.llm_smoke --model <id>` runs 8 calls.
@@ -93,7 +95,7 @@ Estimates, against the agent model's 500 calls a day (less whatever development 
 | Phase 4 | 60 time phrases (about 2 calls each, 120), agent evals (90), language evals (130), phone (about 20); the soak uses the fake model | about 360, 1 or 2 days |
 | Phase 5 | 25 injection cases (each: agent and firewall, about 3 calls, 75), 30 current-fact questions (about 4 calls each, 120), agent evals (90), language evals (130), phone (about 30) | about 450, 1 or 2 days |
 | Phase 6 | 20 multi-step goals (up to 40 calls each; plan on 15, 300) | about 300 |
-| Phase 7 | 15 poisoned emails (about 45), live checks (about 20) | about 65 |
+| Phase 7 | 15 poisoned emails (about 4 calls each, 60), 15 Calendar, Gmail and vault scenarios (about 60), agent evals (90), language evals (130), phone (about 40) | about 380, 1 or 2 days |
 | Phase 8 | 40 fixture tasks at a median of 15 calls (600), 10 real sites (150) | about 750, 2 days or more |
 | Phase 9 | 40 fixture tasks (about 700), 5 real flows (about 100) | about 800, 2 days or more |
 

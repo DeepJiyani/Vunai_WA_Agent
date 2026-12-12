@@ -19,6 +19,7 @@ from app.db.repos import approvals, conversations, events, messages, outbound, u
 from app.messaging import commands
 from app.messaging.parse import InboundMessage, StatusUpdate
 from app.tasks import otp
+from app.vault.service import Vault
 
 logger = get_logger("messaging.inbound")
 
@@ -32,7 +33,9 @@ class SavedMessage:
     user_id: int | None = None
 
 
-async def save_message(pool: asyncpg.Pool, message: InboundMessage) -> SavedMessage:
+async def save_message(
+    pool: asyncpg.Pool, message: InboundMessage, vault: Vault | None = None
+) -> SavedMessage:
     """Save one incoming message from an invited user and put it in their inbox.
 
     A message from anyone else (never invited, blocked, or stopped) is ignored:
@@ -62,7 +65,7 @@ async def save_message(pool: asyncpg.Pool, message: InboundMessage) -> SavedMess
             # A code a task waits for is never stored: only "[otp]" is (Phase 6).
             if await messages.exists(conn, message.wa_message_id):
                 return SavedMessage("duplicate", user.id)
-            taken = await otp.take_code(conn, user.id, text)
+            taken = await otp.take_code(conn, user.id, text, vault)
             if taken is not None:
                 text, details = otp.REDACTED, {**(details or {}), "otp": taken}
         message_id = await messages.insert_inbound(

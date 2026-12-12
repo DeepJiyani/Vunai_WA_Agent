@@ -28,7 +28,7 @@ _COLUMNS = (
 )
 _INPUT_COLUMNS = (
     "id, user_id, task_id, kind, question, options, outbound_id, status, answer, "
-    "created_at, expires_at"
+    "created_at, expires_at, vault_item_id"
 )
 
 
@@ -75,6 +75,7 @@ class Input:
     answer: str | None
     created_at: datetime
     expires_at: datetime
+    vault_item_id: UUID | None = None
 
 
 def _task(row: asyncpg.Record) -> Task:
@@ -376,11 +377,25 @@ async def answer_input(conn: Connection, input_id: int, answer: str) -> bool:
     return result == "UPDATE 1"
 
 
-async def forget_code(conn: Connection, input_id: int) -> None:
-    """A code is kept only until the task has read it."""
+async def set_input_item(conn: Connection, input_id: int, item_id: UUID) -> None:
+    """The vault item that holds the code a question received (Phase 7)."""
     await conn.execute(
-        "UPDATE pending_inputs SET answer = NULL WHERE id = $1 AND kind = 'code'", input_id
+        "UPDATE pending_inputs SET vault_item_id = $2 WHERE id = $1", input_id, item_id
     )
+
+
+async def forget_code(conn: Connection, input_id: int) -> None:
+    """A code is kept only until the task has read it: its vault item is deleted."""
+    item = await conn.fetchval(
+        "SELECT vault_item_id FROM pending_inputs WHERE id = $1 AND kind = 'code'", input_id
+    )
+    await conn.execute(
+        "UPDATE pending_inputs SET answer = NULL, vault_item_id = NULL "
+        "WHERE id = $1 AND kind = 'code'",
+        input_id,
+    )
+    if item is not None:
+        await conn.execute("DELETE FROM vault_items WHERE id = $1", item)
 
 
 async def recently_closed_code(conn: Connection, user_id: int, *, minutes: int) -> Input | None:

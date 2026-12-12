@@ -22,6 +22,8 @@ from app.integrations.whatsapp_client import NotSent
 from app.messaging import commands, fallbacks
 from app.messaging.privacy import contact_hash
 from app.reminders.schedule import Repeat
+from app.vault.crypto import MasterKey, new_master_key_text
+from app.vault.service import Vault
 from app.worker.turn import run_turn
 from tests.db.helpers import active_user, take_lock, value
 from tests.db.table_convention import ALLOWED_WITHOUT_USER
@@ -247,7 +249,27 @@ async def test_delete_my_data_and_yes_delete_every_row_of_the_user(
         summary="Set a reminder: x",
         key=uuid4(),
     )
+    vault = Vault(MasterKey.from_text(new_master_key_text()))
+    secret = await vault.store(db, user_id=user.id, kind="site_login", label="x", value=b"pw")
+    await vault.read(db, user_id=user.id, item_id=secret.id, tool="test")
+    await db.execute(
+        "INSERT INTO connected_accounts (user_id, provider, account_label, scopes, status) "
+        "VALUES ($1, 'google', 'r***@gmail.com', '{}', 'active')",
+        user.id,
+    )
+    await db.execute(
+        "INSERT INTO one_time_links (user_id, purpose, token_hash, expires_at) "
+        "VALUES ($1, 'login', 'h', now() + interval '10 minutes')",
+        user.id,
+    )
+    await db.execute(
+        "INSERT INTO undo_actions (user_id, call_key, kind, label, data, expires_at) "
+        "VALUES ($1, gen_random_uuid(), 'calendar_create', 'Gym', '{}', "
+        "now() + interval '30 minutes')",
+        user.id,
+    )
     tables = await user_tables(db)
+    assert {"user_keys", "vault_items", "vault_reads", "connected_accounts"} <= set(tables)
     assert {"users", "conversations", "messages", "events", "outbound_messages"} <= set(tables)
     assert {"sessions", "memories", "memory_embeddings", "jobs"} <= set(tables)
     assert {"agent_runs", "tool_calls", "reminders", "reminder_occurrences"} <= set(tables)

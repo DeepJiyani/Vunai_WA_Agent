@@ -27,16 +27,22 @@ from app.agent.loop import Proposal
 from app.agent.registry import Registry, ToolContext, ToolOutput, ToolRefused
 from app.core.logging import get_logger
 from app.db.pool import Connection
-from app.db.repos import approvals, jobs
+from app.db.repos import approvals, events, jobs
 from app.db.repos.approvals import Approval
+from app.db.repos.jobs import Job
 from app.db.repos.users import Language
-from app.messaging.content import Button, Content
+from app.messaging.content import MAX_BODY, Button, Content
+from app.scheduler.jobs_loop import Finish
 from app.tasks import ops
 from app.tasks.texts import text
 
 logger = get_logger("agent.approvals")
 
 TTL = timedelta(minutes=15)
+CHECK_AFTER = timedelta(minutes=10)  # an approved call takes seconds
+CHECK_JOB = "approval_check"
+CHECK_EVENT = "approval_check"
+MAX_SUMMARY = 3000  # an email's whole body fits (approvals.summary allows 3000)
 NO_STATUS_GRACE = timedelta(minutes=5)  # no delivery status: count from the send
 
 
@@ -67,17 +73,25 @@ def freeze(registry: Registry, proposal: Proposal, timezone: str) -> Frozen | No
     except ValidationError:
         return None
     args = parsed.model_dump(mode="json")
-    return Frozen(tool.name, args, args_hash(args), tool.summary(parsed, timezone)[:600])
+    summary = tool.summary(parsed, timezone)
+    if proposal.note:
+        summary = f"{summary}\n\n{proposal.note}"
+    return Frozen(tool.name, args, args_hash(args), summary[:MAX_SUMMARY])
 
 
-def message(approval: Approval, language: Language) -> tuple[str, Content]:
-    """The approval message and its two buttons."""
+def messages(approval: Approval, language: Language) -> list[tuple[str, Content | None]]:
+    """The approval message and its two buttons. A summary too long for a message with
+    buttons (an email's whole body) goes first as text of its own; the buttons follow."""
     body = text("approval", language, summary=approval.summary)
-    buttons = (
-        Button(f"apv:{approval.id}:ok", text("button_approve", language)),
-        Button(f"apv:{approval.id}:no", text("button_cancel", language)),
+    buttons = Content(
+        buttons=(
+            Button(f"apv:{approval.id}:ok", text("button_approve", language)),
+            Button(f"apv:{approval.id}:no", text("button_cancel", language)),
+        )
     )
-    return body, Content(buttons=buttons)
+    if len(body) <= MAX_BODY:
+        return [(body, buttons)]
+    return [(body, None), (text("approval_above", language), buttons)]
 
 
 async def schedule_expiry(
@@ -160,6 +174,14 @@ async def decide_in(
         return await _failed(conn, approval, language, reason)
     if not tool.transactional:
         await approvals.decide(conn, approval.id, "running")
+        await jobs.schedule(  # if the worker dies while it runs, this finds out later
+            conn,
+            kind=CHECK_JOB,
+            at=now + CHECK_AFTER,
+            user_id=approval.user_id,
+            payload={"approval_id": approval.id},
+            dedupe_key=f"approval-check:{approval.id}",
+        )
         return Decided("done", "", approval, run_outside=True)
     try:
         async with conn.transaction():  # a savepoint: a refused effect leaves nothing behind
@@ -195,6 +217,53 @@ async def run_outside(
             {"error": "unknown"},
         )
     return text("approved_done", language, summary=approval.summary), {"output": output.payload}
+
+
+async def check_job(pool: asyncpg.Pool, job: Job) -> Finish:
+    """An approved call still ``running`` long after it started: its worker died. The
+    worker finds out what happened (a job never calls an outside service)."""
+
+    async def finish(conn: Connection) -> None:
+        approval_id = int((job.payload or {})["approval_id"])
+        approval = await approvals.get(conn, approval_id, lock=True)
+        if approval is None or approval.status != "running":
+            return
+        await events.insert(
+            conn,
+            user_id=approval.user_id,
+            kind=CHECK_EVENT,
+            payload={"approval_id": approval.id},
+            dedupe_key=f"approval-check:{approval.id}",
+        )
+
+    return finish
+
+
+async def after_crash(
+    pool: asyncpg.Pool,
+    registry: Registry,
+    approval: Approval,
+    now: datetime,
+    timezone: str,
+    language: Language,
+) -> tuple[str, dict[str, Any]]:
+    """What became of an approved call whose worker died while it ran: asked of the
+    tool (an email is looked for in the Sent folder). Never runs it again."""
+    tool = registry.get(approval.tool)
+    found: ToolOutput | None = None
+    try:
+        if tool is None:
+            raise NotImplementedError
+        found = await tool.find_by_key(_context(pool, approval, now, timezone), approval.key)
+    except Exception as exc:  # it cannot tell: the outcome stays unknown
+        logger.error("Approval %s: outcome not known: %s", approval.id, type(exc).__name__)
+        return (
+            text("approval_failed", language, reason="the outcome is not known"),
+            {"error": "unknown"},
+        )
+    if found is None:
+        return text("approval_failed", language, reason="it was not done"), {"error": "not_done"}
+    return text("approved_done", language, summary=approval.summary), {"output": found.payload}
 
 
 async def _failed(conn: Connection, approval: Approval, language: Language, reason: str) -> Decided:

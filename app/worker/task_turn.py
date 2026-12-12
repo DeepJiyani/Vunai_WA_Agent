@@ -130,6 +130,7 @@ async def handle(
         drafts.append(notice)
     for draft in drafts:
         await outbox.send(draft)
+    await outbox.send_due()  # what a tool drafted itself, such as a link (Phase 7)
     logger.info(
         "User %s: task %s ran (%s), %s message(s)", user.id, task.id, event.kind, len(drafts)
     )

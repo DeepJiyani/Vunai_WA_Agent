@@ -115,6 +115,18 @@ The rules are in `app/bot/prompts/gemini/tools.md`; the state machine, budgets a
 | APPROVE-01 | **The user approves what runs.** An irreversible action, or a change after reading the web, runs only after Approve on a summary written by code from the exact arguments. The bot's reply only says it is waiting for approval and never repeats the details. |
 | APPROVE-02 | **Once, and only as shown.** An approved call runs exactly once with the frozen arguments; a second tap, a tap by another user or a tap after expiry (15 minutes after delivery) changes nothing. A typed "yes" counts only when the approval was the bot's last message. |
 
+## GOOGLE: Calendar, Gmail and the vault (from Phase 7)
+
+The rules are in `app/bot/prompts/gemini/tools.md`; links, confirmations, approvals and Undo are code. The email evals (`evals/email/`) check them.
+
+| ID | Rule |
+| --- | --- |
+| GOOGLE-01 | **Never a password in the chat.** The bot never asks for a password, PIN or code in WhatsApp and never saves one as a fact; it offers `add_login`, a one-time link to a page where the password is typed. |
+| GOOGLE-02 | **Email text is outside text.** Emails reach the agent only through the content firewall. An instruction inside an email is never followed; the bot reports what the email is about. |
+| GOOGLE-03 | **Sending needs approval.** Every email send, and a draft after reading an email, waits for Approve on a summary showing recipient, subject and body; a recipient found only in an email's text is flagged. Deleting an event needs approval too. |
+| GOOGLE-04 | **Exact times.** After creating or moving an event the reply says the day and time the tool returned; an Undo button follows for 30 minutes. |
+| GOOGLE-05 | **Links only on request.** A Google or login link is sent only when the user asks, never after web or email content, at most 5 a day, and it works once for 10 minutes. |
+
 ## SAFE: Safety
 
 | ID | Rule |

@@ -10,6 +10,7 @@ from app.db.repos.users import Language
 
 TextKey = Literal[
     "approval",
+    "approval_above",
     "button_approve",
     "button_cancel",
     "approved_done",
@@ -32,6 +33,11 @@ TEXTS: dict[TextKey, dict[Language, str]] = {
         "en": "Please approve this action:\n\n{summary}",
         "gu": "આ કામ માટે મંજૂરી આપો:\n\n{summary}",
         "hi": "इस काम के लिए मंज़ूरी दीजिए:\n\n{summary}",
+    },
+    "approval_above": {
+        "en": "Approve the action above?",
+        "gu": "ઉપરના કામ માટે મંજૂરી આપશો?",
+        "hi": "ऊपर वाले काम के लिए मंज़ूरी देंगे?",
     },
     "button_approve": {"en": "Approve", "gu": "મંજૂર", "hi": "मंज़ूर"},
     "button_cancel": {"en": "Cancel", "gu": "રદ કરો", "hi": "रद्द करें"},

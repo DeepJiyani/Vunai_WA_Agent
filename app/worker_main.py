@@ -23,6 +23,9 @@ import httpx
 from app.agent.firewall import Firewall
 from app.agent.loop import Limits
 from app.agent.tools import default_registry
+from app.agent.tools.calendar import CalendarAccess
+from app.agent.tools.gmail import MailAccess
+from app.agent.tools.vault import VaultAccess
 from app.agent.tools.web import WebAccess
 from app.bot.prompt_loader import load_prompt
 from app.core import crash_points
@@ -41,6 +44,8 @@ from app.memory.embedder import Embedder
 from app.reminders.firing import FiringRules
 from app.scheduler.handlers import handlers, schedule_housekeeping
 from app.scheduler.jobs_loop import JobsLoop
+from app.vault.google import GoogleAccess
+from app.vault.service import Vault, vault_problems
 from app.web.fetch import PageFetcher
 from app.web.search import TavilySearch
 from app.worker.chat_worker import ChatWorker, WorkerConfig
@@ -75,6 +80,18 @@ def turn_deps(
     model = FAKE_MODEL if fake else settings.AGENT_MODEL
     client = model_client(settings)
     limiter = LlmLimiter(pool, settings.LLM_LIMITS)
+    vault = Vault.from_settings(settings)
+    google = (
+        GoogleAccess(http, settings, vault)
+        if vault is not None and http is not None and settings.GOOGLE_CLIENT_ID
+        else None
+    )
+    firewall = Firewall(
+        client,
+        limiter,
+        model=FAKE_MODEL if fake else settings.FIREWALL_MODEL,
+        fallback_model=None if fake else settings.FIREWALL_FALLBACK_MODEL,
+    )
     embedder = Embedder(
         client=client,
         limiter=limiter,
@@ -94,21 +111,29 @@ def turn_deps(
         session_gap=timedelta(minutes=settings.SESSION_GAP_MINUTES),
         late_reply_minutes=settings.LATE_REPLY_MINUTES,
         doubt_grace_seconds=settings.SEND_DOUBT_GRACE_SECONDS,
-        registry=default_registry(embedder, web_access(settings, http, client, limiter, fake)),
+        registry=default_registry(
+            embedder,
+            web_access(settings, http, firewall),
+            calendar=CalendarAccess(google, settings.UNDO_MINUTES) if google else None,
+            mail=MailAccess(google, firewall) if google else None,
+            vault=VaultAccess(
+                settings.PUBLIC_BASE_URL, settings.LINK_TTL_MINUTES, settings.LINKS_PER_DAY, google
+            )
+            if vault is not None and settings.PUBLIC_BASE_URL
+            else None,
+        ),
         agent_limits=Limits(
             max_model_calls=settings.AGENT_MAX_MODEL_CALLS,
             max_work_s=settings.AGENT_MAX_WORK_SECONDS,
         ),
         update_template=settings.UPDATE_TEMPLATE,
+        vault=vault,
+        google=google,
     )
 
 
 def web_access(
-    settings: Settings,
-    http: httpx.AsyncClient | None,
-    client: BaseAIClient,
-    limiter: LlmLimiter,
-    fake: bool,
+    settings: Settings, http: httpx.AsyncClient | None, firewall: Firewall
 ) -> WebAccess | None:
     """The web tools' shared parts; None (no web tools) without a search key."""
     if not settings.TAVILY_API_KEY or http is None:
@@ -123,12 +148,7 @@ def web_access(
             max_bytes=settings.WEB_PAGE_MAX_BYTES,
             max_chars=settings.WEB_TEXT_MAX_CHARS,
         ),
-        firewall=Firewall(
-            client,
-            limiter,
-            model=FAKE_MODEL if fake else settings.FIREWALL_MODEL,
-            fallback_model=None if fake else settings.FIREWALL_FALLBACK_MODEL,
-        ),
+        firewall=firewall,
         hash_key=settings.DATA_HASH_KEY,
         monthly_limit=settings.SEARCH_MONTHLY_LIMIT,
         user_daily_limit=settings.WEB_USER_DAILY_LIMIT,
@@ -151,6 +171,9 @@ async def run(stop: asyncio.Event, *, host: str | None = None) -> None:
     try:
         async with pool.acquire() as conn:
             await assert_schema_current(conn)
+            problems = await vault_problems(conn, Vault.from_settings(settings))
+        if problems:
+            raise ConfigError("Cannot start:\n- " + "\n- ".join(problems))
         whatsapp = WhatsAppClient(settings, http)
         await _serve(settings, pool, whatsapp, http, stop, host or socket.gethostname())
     finally:

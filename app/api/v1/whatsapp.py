@@ -153,10 +153,12 @@ async def receive_webhook_event(
         return _ignored("not a WhatsApp webhook", body)
 
     pool = get_pool(request)
+    services = getattr(request.app.state, "services", None)
+    vault = services.vault if services is not None else None
     saved = ignored = 0
     try:
         for message in event.messages:
-            outcome = (await save_message(pool, message)).outcome
+            outcome = (await save_message(pool, message, vault)).outcome
             saved += outcome == "saved"
             ignored += outcome == "ignored"
             if outcome != "ignored":  # people who are not invited leave no trace

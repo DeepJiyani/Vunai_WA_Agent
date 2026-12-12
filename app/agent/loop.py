@@ -119,6 +119,7 @@ class Proposal:
 
     tool: str
     args: dict[str, Any]
+    note: str | None = None  # a line by code under the summary
 
 
 @dataclass(frozen=True)
@@ -388,8 +389,27 @@ class AgentLoop:
             for c in step.calls:
                 if c.outcome is not None and c.outcome.error_code == policy.WAITING_FOR_APPROVAL:
                     key = json.dumps([c.call.name, c.call.args], sort_keys=True, ensure_ascii=False)
-                    found.setdefault(key, Proposal(c.call.name, dict(c.call.args)))
+                    if key not in found:
+                        found[key] = Proposal(c.call.name, dict(c.call.args), self._note(c))
         return tuple(found.values())
+
+    def _note(self, c: JournalCall) -> str | None:
+        tool = self._registry.get(c.call.name)
+        if tool is None:
+            return None
+        known = "\n".join(
+            [self._scope.user_text, self._scope.earlier_text, self._known_text, *self._senders()]
+        )
+        return tool.approval_note(Registry.parse(tool, c.call.args), known)
+
+    def _senders(self) -> list[str]:
+        """The senders of the emails the run read, as code read them from the headers."""
+        found: list[str] = []
+        for outcome in self._web_outcomes():
+            output = outcome.for_model.get("output", {})
+            senders = output.get("senders", []) if isinstance(output, dict) else []
+            found += [s for s in senders if isinstance(s, str)]
+        return found
 
     # -- the number check ----------------------------------------------------------------
 
@@ -513,16 +533,25 @@ class AgentLoop:
             for c in step.calls:
                 if call is not None and (c.step, c.position) >= (call.step, call.position):
                     return False
-                if c.status != "rejected" and self._untrusted(c.call.name):
+                if self._taints(c):
                     return True
         return False
+
+    def _taints(self, c: JournalCall) -> bool:
+        """A web call that was not refused, or a done call whose result says it holds
+        outside text (Phase 7: a calendar invitation from someone else)."""
+        if c.status != "rejected" and self._untrusted(c.call.name):
+            return True
+        return c.outcome is not None and c.outcome.status == "done" and _says_outside(c.outcome)
 
     def _web_outcomes(self) -> list[Outcome]:
         return [
             c.outcome
             for s in self._steps
             for c in s.calls
-            if c.outcome is not None and c.outcome.status == "done" and self._untrusted(c.call.name)
+            if c.outcome is not None
+            and c.outcome.status == "done"
+            and (self._untrusted(c.call.name) or _says_outside(c.outcome))
         ]
 
     def _read_outside(self) -> bool:
@@ -614,3 +643,8 @@ def _failure(tool: Tool[Any], exc: Exception, *, effect_possible: bool) -> Outco
             "unknown", code, f"{detail} It may or may not have acted; do not try it again."
         )
     return Outcome.error("failed", code, f"{detail} Nothing was changed.")
+
+
+def _says_outside(outcome: Outcome) -> bool:
+    output = outcome.for_model.get("output")
+    return isinstance(output, dict) and output.get("from_outside") is True

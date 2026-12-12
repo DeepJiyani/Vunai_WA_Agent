@@ -18,8 +18,10 @@ from app.agent.tools import default_registry
 from app.db.repos import tasks
 from app.db.repos.jobs import Job
 from app.integrations.fake_client import FakeClient, fake_tool_turn
-from app.tasks import ops
+from app.tasks import ops, otp
 from app.tasks.jobs import approval_expire_job, task_wake_job
+from app.vault.crypto import MasterKey, new_master_key_text
+from app.vault.service import Vault
 from app.worker import model_call
 from app.worker.turn import run_turn
 from tests.db.helpers import active_user, row, take_lock, value
@@ -274,16 +276,22 @@ async def test_a_code_is_never_stored_and_a_late_one_is_hidden(
     await rig.says("login kari aap")
     await rig.turn(user.id)
 
-    await rig.says("482913")
+    vault = Vault(MasterKey.from_text(new_master_key_text()))
+    await incoming(worker_pool, PHONE, "482913", vault=vault)
     assert await value(db, "SELECT count(*) FROM messages WHERE text LIKE '%482913%'") == 0
     assert await value(db, "SELECT text FROM messages ORDER BY id DESC LIMIT 1") == "[otp]"
-    assert await value(db, "SELECT answer FROM pending_inputs") == "482913"
+    assert await value(db, "SELECT answer FROM pending_inputs") == "[otp]"  # never the code
+    assert b"482913" not in await value(db, "SELECT sealed FROM vault_items")
+    input_id = await value(db, "SELECT id FROM pending_inputs")
+    code = await otp.read_code(db, vault, user_id=user.id, input_id=input_id, tool="t", run_id=None)
+    assert code == "482913"  # sealed in the vault, readable by tool code only
 
     await rig.turn(user.id)  # the [otp] message: hidden, nothing to say
     rig.model.queue("Thanks, got it.")
     await rig.turn(user.id)  # the task's run: told only that the code came
     assert "482913" not in str(rig.model.calls[-1])
     assert await value(db, "SELECT answer FROM pending_inputs") is None  # forgotten
+    assert await value(db, "SELECT count(*) FROM vault_items") == 0
 
     await rig.says("111222")  # after the wait ended
     assert await value(db, "SELECT count(*) FROM messages WHERE text LIKE '%111222%'") == 0

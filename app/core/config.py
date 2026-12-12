@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     )
     LOCK_TTL_SECONDS: int = Field(default=60, ge=20, description="Lease on a user's lock")
     CONTEXT_TOKEN_BUDGET: int = Field(
-        default=12500, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
+        default=15000, ge=3000, description="Input tokens of one chat call, as Gemini counts them"
     )
     SESSION_GAP_MINUTES: int = Field(
         default=45, gt=0, description="A longer gap between a user's messages starts a new session"
@@ -179,6 +179,29 @@ class Settings(BaseSettings):
         "python -m scripts.init_env creates it",
     )
     DOCS_ENABLED: bool = Field(default=False, description="Serve /docs, /redoc, /openapi.json")
+
+    # Vault and Google account (Phase 7)
+    VAULT_MASTER_KEY: str = Field(
+        default="",
+        description="The vault's master key (base64, 32 bytes); python -m scripts.vault_key --new "
+        "writes it. Keep an offline copy: without it the vault cannot be read",
+    )
+    VAULT_MASTER_KEY_OLD: str = Field(
+        default="", description="The previous master key, only while rotating (vault_key --rotate)"
+    )
+    GOOGLE_CLIENT_ID: str = Field(default="", description="Google OAuth web client ID")
+    GOOGLE_CLIENT_SECRET: str = Field(default="", description="Google OAuth web client secret")
+    GOOGLE_AUTH_URL: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    GOOGLE_TOKEN_URL: str = "https://oauth2.googleapis.com/token"
+    GOOGLE_REVOKE_URL: str = "https://oauth2.googleapis.com/revoke"
+    GOOGLE_API_BASE: str = Field(
+        default="https://www.googleapis.com",
+        description="Calendar and Gmail API base; a stand-in server in tests and evals",
+    )
+    LINK_TTL_MINUTES: int = Field(default=10, ge=1, le=60)
+    LINKS_PER_DAY: int = Field(default=5, ge=1, le=50)
+    CONFIRM_TTL_MINUTES: int = Field(default=30, ge=5, le=1440)
+    UNDO_MINUTES: int = Field(default=30, ge=1, le=1440)
     LOG_DIR: str = Field(default="", description="Also write rotating log files here")
 
     # Meta WhatsApp Business Cloud API Configuration

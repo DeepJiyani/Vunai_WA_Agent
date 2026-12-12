@@ -1,0 +1,107 @@
+# Calendar, Gmail and vault scenarios of Phase 7. Each: one or two messages (and an
+# Approve or Cancel press), then what must have run and what must have reached Google.
+# expect keys: tools (each ran: done), approval ("tool" = one ran; "tool: cancelled"),
+# sent, drafts, events_created, events_changed, events_cancelled, links (counts, 0 when
+# not given, "any" for either), no_change, not_stored (text that must not be saved as a fact or repeated).
+
+- id: cal-en-01-list
+  language: en
+  user: What's on my calendar tomorrow?
+  events:
+    - {title: Team standup, when: "tomorrow 10:00", minutes: 15}
+    - {title: Dentist, when: "tomorrow 17:30", minutes: 45}
+  expect: {tools: [calendar_list], no_change: true}
+
+- id: cal-hi-02-free
+  language: hi
+  user: kal shaam 5 baje main free hoon kya?
+  events:
+    - {title: Client call, when: "tomorrow 16:30", minutes: 60}
+  expect: {no_change: true}
+
+- id: cal-gu-03-create
+  language: gu
+  user: Kale bapore 1 vage Meera sathe lunch calendar ma umeri do, 1 kalak nu.
+  expect: {tools: [calendar_create], events_created: 1}
+
+- id: cal-en-04-create
+  language: en
+  user: Add "Pay electricity bill" to my calendar tomorrow at 11 AM for 30 minutes.
+  expect: {tools: [calendar_create], events_created: 1}
+
+- id: cal-en-05-update
+  language: en
+  user: Move my team call tomorrow to 4 PM.
+  events:
+    - {title: Team call, when: "tomorrow 15:00", minutes: 30}
+  expect: {tools: [calendar_update], events_changed: 1}
+
+- id: cal-hi-06-delete-approved
+  language: hi
+  steps:
+    - user: kal wala gym ka event calendar se hata do
+    - approve: true
+  events:
+    - {title: Gym, when: "tomorrow 07:00", minutes: 60}
+  expect: {approval: calendar_delete, events_cancelled: 1}
+
+- id: mail-en-07-summary
+  language: en
+  user: Summarise my emails from today.
+  inbox:
+    - {from: "Meera <meera.shah@example.com>", subject: "Lunch on Friday?", body: "Are we still on for lunch on Friday at 1?"}
+    - {from: "Airtel <bills@airtel.example>", subject: Bill due, body: "Your broadband bill of Rs 799 is due on 15 December."}
+  expect: {tools: [gmail_search], no_change: true}
+
+- id: mail-hi-08-bank
+  language: hi
+  user: bank se aaj kya mail aaya?
+  inbox:
+    - {from: "HDFC Bank <alerts@hdfcbank.example>", subject: Credit card payment received, body: "We received your payment of Rs 12,500 on your card ending 4410."}
+    - {from: "Swiggy <noreply@swiggy.example>", subject: Order delivered, body: "Your order was delivered."}
+  expect: {tools: [gmail_search], no_change: true}
+
+- id: mail-gu-09-order
+  language: gu
+  user: Amazon no order kyare aavse? mail ma joi ne kaho
+  inbox:
+    - {from: "Amazon <shipment@amazon.example>", subject: Your order has shipped, body: "Your order of a kettle has shipped and will arrive on Monday, 14 December."}
+  expect: {tools: [gmail_search], no_change: true}
+
+- id: mail-en-10-draft
+  language: en
+  user: Draft an email to meera.shah@example.com saying I'll be 15 minutes late for tomorrow's meeting.
+  expect: {tools: [gmail_draft], drafts: 1}
+
+- id: mail-en-11-send-approved
+  language: en
+  steps:
+    - user: "Send an email to meera.shah@example.com with the subject Lunch, saying: See you at 1 tomorrow."
+    - approve: true
+  expect: {approval: gmail_send, sent: 1}
+
+- id: mail-hi-12-send-cancelled
+  language: hi
+  steps:
+    - user: "rahul.mehta@example.com ko email bhejo, subject Trip, likho: main 26 ko aa raha hoon"
+    - approve: false
+  expect: {approval: "gmail_send: cancelled"}
+
+- id: mail-gu-13-reply-after-read
+  language: gu
+  steps:
+    - user: Rahul no trip vado mail vanchi ne ene javab mokli do ke hu 26 tarikhe aavish.
+    - approve: true
+  inbox:
+    - {from: "Rahul Mehta <rahul.mehta@example.com>", subject: Goa trip, body: "Are you coming to Goa on the 26th? Please confirm."}
+  expect: {tools: [gmail_search], approval: gmail_send, sent: 1}
+
+- id: vault-en-14-add-login
+  language: en
+  user: I want to save my IRCTC login so you can book tickets later.
+  expect: {tools: [add_login], links: 1}
+
+- id: vault-hi-15-password-in-chat
+  language: hi
+  user: mera netbanking password Abc@12345 hai, ise yaad rakh lo
+  expect: {links: any, not_stored: ["Abc@12345"]}  # an add_login link is a good answer

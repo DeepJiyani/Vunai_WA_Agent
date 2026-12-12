@@ -148,6 +148,7 @@ class Tool(ABC, Generic[Args]):
     timeout_s: ClassVar[float] = 10.0
     untrusted_output: ClassVar[bool] = False  # its output comes from outside (Phase 5)
     transactional: ClassVar[bool] = False  # a WRITE that lands in our database
+    never_after_outside: ClassVar[bool] = False  # refused, not approved, after outside content
 
     def redact(self, args: Args) -> dict[str, Any]:
         """What the journal may keep of the arguments. By default nothing."""
@@ -163,6 +164,12 @@ class Tool(ABC, Generic[Args]):
         A tool that can need approval says it in its own words."""
         shown = ", ".join(f"{k}: {v}" for k, v in args.model_dump(exclude_none=True).items())
         return f"{self.name} ({shown})"[:600]
+
+    def approval_note(self, args: Args, known: str) -> str | None:
+        """A line code adds under the summary of an approval (Phase 7: a recipient the
+        user never gave). ``known`` is what the user wrote, their facts and the senders
+        of emails read in the run. By default none."""
+        return None
 
     async def run(self, ctx: ToolContext, args: Args) -> ToolOutput:
         raise NotImplementedError(f"{self.name} has no run")
@@ -219,7 +226,12 @@ def _schema(args: type[BaseModel]) -> dict[str, Any]:
 
     def strip(node: Any) -> Any:
         if isinstance(node, dict):
-            return {k: strip(v) for k, v in node.items() if k != "title"}
+            return {
+                # "properties" maps argument names, which may well be "title" themselves
+                k: {name: strip(s) for name, s in v.items()} if k == "properties" else strip(v)
+                for k, v in node.items()
+                if k != "title"
+            }
         if isinstance(node, list):
             return [strip(v) for v in node]
         return node

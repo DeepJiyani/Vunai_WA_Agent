@@ -5,6 +5,7 @@ import functools
 
 import asyncpg
 
+from app.agent import approvals as approval_flow
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.pool import Connection
@@ -17,6 +18,7 @@ from app.db.repos import (
     outbound,
     reminders,
     tasks,
+    vault,
     web,
 )
 from app.db.repos.jobs import Job
@@ -32,6 +34,7 @@ from app.reminders.firing import (
 from app.scheduler.jobs_loop import Finish, Handler
 from app.tasks import ops as task_ops
 from app.tasks.jobs import approval_expire_job, task_expire_job, task_wake_job
+from app.vault import confirm as vault_confirm
 
 logger = get_logger("scheduler.handlers")
 
@@ -78,10 +81,16 @@ async def housekeeping(
         )
         old_web = await web.delete_expired(conn)
         old_tasks = await tasks.delete_finished_older_than(conn, days=retention_days)
+        old_secrets = await vault.delete_expired(conn)
+        old_reads = await vault.delete_old_reads(conn, days=retention_days)
+        old_links = await conn.execute(
+            "DELETE FROM one_time_links WHERE expires_at < now() - interval '1 day'"
+        )
     logger.info(
         "Housekeeping: older than %s days and deleted: %s messages, "
         "%s fixed texts, %s inbox entries without a message, %s agent runs, %s reminders "
-        "(stopped ones after %s days); %s expired web cache rows; %s finished tasks",
+        "(stopped ones after %s days); %s expired web cache rows; %s finished tasks; "
+        "%s unconfirmed or used secrets, %s secret-read records, %s old links",
         retention_days,
         old_messages,
         old_texts,
@@ -91,6 +100,9 @@ async def housekeeping(
         stopped_keep_days,
         old_web,
         old_tasks,
+        old_secrets,
+        old_reads,
+        old_links.split()[-1],
     )
     try:
         embedded = await embed_missing(pool, embedder)
@@ -126,4 +138,6 @@ def handlers(
         task_ops.WAKE_JOB: task_wake_job,
         task_ops.EXPIRE_JOB: task_expire_job,
         task_ops.APPROVAL_EXPIRE_JOB: approval_expire_job,
+        approval_flow.CHECK_JOB: approval_flow.check_job,
+        vault_confirm.EXPIRE_JOB: vault_confirm.expire_job,
     }

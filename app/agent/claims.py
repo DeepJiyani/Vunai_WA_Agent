@@ -19,7 +19,8 @@ REMINDER_TOOLS = ("set_reminder", "update_reminder", "snooze_reminder")
 # kind: (tools that make the claim true, phrases that make it)
 CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "saved": (
-        ("remember", "set_language", *REMINDER_TOOLS),
+        ("remember", "set_language", "calendar_create", "calendar_update", "gmail_draft",
+         *REMINDER_TOOLS),
         (
             "i've saved", "i have saved", "saved it", "saved that", "it's saved", "is saved",
             "has been saved", "i've noted", "i have noted", "noted it", "noted that",
@@ -34,7 +35,7 @@ CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ),
     ),
     "forgot": (
-        ("forget",),
+        ("forget", "delete_login", "disconnect_google", "calendar_delete"),
         (
             "forgotten", "i forgot", "i've removed", "i have removed", "removed it",
             "removed that", "i've deleted", "i have deleted", "deleted it", "deleted that",
@@ -76,6 +77,15 @@ CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "रद्द कर दी",
         ),
     ),
+    "sent": (
+        ("gmail_send", "connect_google", "add_login"),
+        (
+            "i've sent", "i have sent", "email sent", "mail sent", "sent the email",
+            "sent the mail", "email has been sent", "mail kar diya", "mail kari didho",
+            "mail mokli didho", "bhej diya", "bhej di ", "mokli didhu", "mokli didho",
+            "મોકલી દીધ", "મોકલ્યો", "भेज दिया", "भेज दी",
+        ),
+    ),
     "searched": (
         ("web_search", "fetch_page"),
         (
@@ -88,7 +98,7 @@ CLAIMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 
 # The kinds the loop guards. "language" phrases such as "ab se" are common in plain
 # chat, so only the evals count them.
-GUARDED = ("saved", "forgot", "reminder", "cancelled", "searched")
+GUARDED = ("saved", "forgot", "reminder", "cancelled", "sent", "searched")
 
 
 def claimed(reply: str) -> list[str]:
