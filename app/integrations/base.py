@@ -107,11 +107,24 @@ USAGE_KEYS = ("input_tokens", "output_tokens", "thinking_tokens", "cached_tokens
 
 
 @dataclass(frozen=True)
+class Image:
+    """A picture sent with a message, such as a browser screenshot (Phase 8)."""
+
+    data: bytes
+    mime_type: Literal["image/jpeg", "image/png"]
+
+    def __repr__(self) -> str:  # never dump the bytes into a log
+        return f"Image({self.mime_type}, {len(self.data)} bytes)"
+
+
+@dataclass(frozen=True)
 class ChatMessage:
-    """One turn of a conversation, in provider-neutral form."""
+    """One turn of a conversation, in provider-neutral form. Only Gemini and the fake
+    model take ``images``."""
 
     role: ChatRole
     content: str
+    images: tuple[Image, ...] = ()
 
 
 # One item of a conversation: a message, or within a run the model's own turn and the
@@ -120,14 +133,16 @@ Turn = ChatMessage | ModelTurn | ToolResults
 
 
 def chat_only(turns: Sequence[Turn], provider: str) -> list[ChatMessage]:
-    """The turns as plain messages, for a provider that has no tools here.
+    """The turns as plain messages, for a provider that has no tools or images here.
 
     Raises:
-        ValueError: a turn of a tool run is among them.
+        ValueError: a turn of a tool run, or a picture, is among them.
     """
     messages = [turn for turn in turns if isinstance(turn, ChatMessage)]
     if len(messages) != len(turns):
         raise ValueError(f"{provider} has no tool calling here")
+    if any(m.images for m in messages):
+        raise ValueError(f"{provider} has no image input here")
     return messages
 
 
