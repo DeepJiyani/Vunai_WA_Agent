@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Parcel status - FixtureExpress</title></head>
+<body>
+<a href="/">Track another parcel</a>
+<div id="out"></div>
+<script>
+const awb = (new URLSearchParams(location.search).get("awb") || "").trim().toUpperCase();
+const KNOWN = {
+  "DLV123456": {status: "In transit", last: "Vadodara hub", when: "13 Dec 2026, 18:40", expected: "15 Dec 2026"},
+  "DLV777001": {status: "Delivered", last: "Surat", when: "11 Dec 2026, 12:05", expected: "11 Dec 2026"},
+};
+const p = KNOWN[awb];
+document.getElementById("out").innerHTML = p
+  ? `<h1>Parcel ${awb}</h1><table>
+     <tr><th>Status</th><td>${p.status}</td></tr>
+     <tr><th>Last location</th><td>${p.last}</td></tr>
+     <tr><th>Last update</th><td>${p.when}</td></tr>
+     <tr><th>Expected delivery</th><td>${p.expected}</td></tr></table>`
+  : `<h1>No parcel found</h1><p>Check the tracking number ${awb} and try again.</p>`;
+</script>
+</body></html>

@@ -220,6 +220,12 @@ class Registry:
         return tool.args.model_validate(raw)
 
 
+def parameters_schema(args: type[BaseModel]) -> dict[str, Any]:
+    """The JSON schema of a set of arguments as a tool declaration needs it; also used
+    by the browser sub-agent (Phase 8) for its actions."""
+    return _schema(args)
+
+
 def _schema(args: type[BaseModel]) -> dict[str, Any]:
     """The JSON schema of a tool's arguments, without pydantic's titles and without the
     model's docstring (the tool's own description says what it does)."""

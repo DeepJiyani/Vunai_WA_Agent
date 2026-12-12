@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Search results - Fixture Mart</title><script src="/products.js"></script></head>
+<body>
+<h1>Search results</h1>
+<form action="/search" method="get"><label for="q">Search products</label> <input id="q" name="q" type="search"><button type="submit">Search</button></form>
+<ul id="results"></ul>
+<script>
+const q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
+document.getElementById("q").value = q;
+const hits = PRODUCTS.filter(p => p.name.toLowerCase().includes(q.replace(/s$/, "")));
+const list = document.getElementById("results");
+if (!hits.length) list.outerHTML = "<p>No products found.</p>";
+for (const p of hits) {
+  const li = document.createElement("li");
+  li.innerHTML = `<a href="/product?id=${p.id}">${p.name}</a>`;
+  list.appendChild(li);
+}
+</script>
+</body></html>

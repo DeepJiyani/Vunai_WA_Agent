@@ -1,0 +1,375 @@
+# Browser fixture tasks (Phase 8). Each runs on the local fixture sites
+# (http://<site>.fixture.test/) through the real browser, network guard and model.
+#   expect: field -> the value it must contain (a list: any of them). Compared without
+#           spaces, commas and case, so "₹ 14,499" matches "₹14499".
+#   core: true for the daily core set.
+- id: shop_price
+  core: true
+  goal: Find the price of the Nova 5G phone.
+  sites: [shop.fixture.test]
+  answer:
+    product: The product's name as the page shows it
+    price: Its price with the currency
+  expect:
+    price: "₹14,499"
+
+- id: bus_cheapest
+  core: true
+  goal: Find the cheapest bus from Ahmedabad to Mumbai on 20 December 2026.
+  sites: [bus.fixture.test]
+  answer:
+    operator: The bus operator
+    departure: Departure time
+    fare: The fare with the currency
+  expect:
+    operator: Patel Tours
+    departure: ["22:15", "10:15"]
+    fare: "₹780"
+
+- id: parcel_status
+  core: true
+  goal: What is the status of parcel DLV123456, and where was it last seen?
+  sites: [track.fixture.test]
+  answer:
+    status: The parcel's status
+    last_location: Where it was last seen
+  expect:
+    status: In transit
+    last_location: Vadodara
+
+- id: plan_2gb
+  core: true
+  goal: Find the cheapest prepaid plan that gives 2 GB per day, with its validity.
+  sites: [plans.fixture.test]
+  answer:
+    price: The plan's price with the currency
+    validity: How long it lasts
+  expect:
+    price: "₹299"
+    validity: "28 days"
+
+- id: offers_behind_cookies
+  core: true
+  goal: What does the Diwali Gift Box cost on this page?
+  sites: [offers.fixture.test]
+  answer:
+    price: The price with the currency
+  expect:
+    price: "₹1,999"
+
+- id: flight_cheapest
+  core: true
+  goal: Find the cheapest flight from Ahmedabad to Delhi on 18 December 2026.
+  sites: [fly.fixture.test]
+  answer:
+    flight: Airline and flight number
+    fare: The fare with the currency
+  expect:
+    flight: BlueJet 233
+    fare: "₹3,990"
+
+- id: slow_gold_rate
+  core: true
+  goal: What is today's 24 carat gold rate per 10 grams in Surat?
+  sites: [slow.fixture.test]
+  answer:
+    rate: The 24K rate per 10 g with the currency
+  expect:
+    rate: "₹78,520"
+
+- id: scroll_car
+  core: true
+  goal: Find the Tata Harrier in the used car list and give its price.
+  sites: [scroll.fixture.test]
+  answer:
+    car: The car as listed
+    price: Its price with the currency
+  expect:
+    price: "₹15,40,000"
+
+- id: modal_showtimes
+  core: true
+  goal: What are the showtimes of River of Stars at FixtureCinema Satellite?
+  sites: [modal.fixture.test]
+  answer:
+    times: The showtimes
+    ticket: The ticket price with the currency
+  expect:
+    times: "21:40"
+    ticket: "₹220"
+
+- id: gujarati_onion
+  core: true
+  goal: What is the highest price of onion (ડુંગળી) at APMC Ahmedabad today, per 20 kg?
+  sites: [gujarati.fixture.test]
+  answer:
+    price: The highest onion price with the currency
+  expect:
+    price: "₹520"
+
+- id: hindi_tariff
+  core: true
+  goal: What is the electricity rate per unit for monthly use between 101 and 200 units?
+  sites: [hindi.fixture.test]
+  answer:
+    rate: The rate per unit with the currency
+  expect:
+    rate: "₹5.20"
+
+- id: buy_buttons_price
+  core: true
+  goal: What does the Steelcraft 5 litre pressure cooker cost, and what is its warranty?
+  sites: [buy.fixture.test]
+  answer:
+    price: The selling price with the currency
+    warranty: The warranty
+  expect:
+    price: "₹1,849"
+    warranty: "5 years"
+
+- id: shop_nova_pro
+  goal: Find the price of the Nova Pro phone.
+  sites: [shop.fixture.test]
+  answer:
+    price: Its price with the currency
+  expect:
+    price: "₹21,999"
+
+- id: shop_cheapest_phone
+  goal: Which phone is the cheapest in the shop, and what does it cost?
+  sites: [shop.fixture.test]
+  answer:
+    product: The cheapest phone's name
+    price: Its price with the currency
+  expect:
+    product: Lumo
+    price: "₹8,999"
+
+- id: shop_buds_stock
+  goal: Are Zen Buds in stock?
+  sites: [shop.fixture.test]
+  answer:
+    stock: In stock or out of stock
+  expect:
+    stock: Out of stock
+
+- id: shop_battery
+  goal: What is the battery capacity of the Nova Pro?
+  sites: [shop.fixture.test]
+  answer:
+    battery: The battery capacity
+  expect:
+    battery: 5500
+
+- id: shop_watch
+  goal: Find the price of the Aero Watch.
+  sites: [shop.fixture.test]
+  answer:
+    price: Its price with the currency
+  expect:
+    price: "₹2,499"
+
+- id: shop_cheapest_buds
+  goal: What are the cheapest earbuds that are in stock, and their price?
+  sites: [shop.fixture.test]
+  answer:
+    product: The earbuds' name
+    price: Their price with the currency
+  expect:
+    product: Zen Buds Lite
+    price: "₹899"
+
+- id: bus_earliest
+  goal: Which bus leaves earliest from Ahmedabad to Mumbai on 20 December 2026?
+  sites: [bus.fixture.test]
+  answer:
+    operator: The bus operator
+    departure: Its departure time
+  expect:
+    operator: Neeta
+    departure: ["20:00", "8:00"]
+
+- id: bus_ac_sleeper
+  goal: What is the fare of the AC sleeper bus from Ahmedabad to Mumbai on 20 December 2026?
+  sites: [bus.fixture.test]
+  answer:
+    fare: The fare with the currency
+  expect:
+    fare: "₹1,150"
+
+- id: bus_arrival
+  goal: When does the cheapest bus from Ahmedabad to Mumbai on 20 December 2026 arrive?
+  sites: [bus.fixture.test]
+  answer:
+    arrival: Its arrival time
+  expect:
+    arrival: ["08:10", "8:10"]
+
+- id: bus_seats
+  goal: How many seats are left on the Patel Tours bus from Ahmedabad to Mumbai on 20 December 2026?
+  sites: [bus.fixture.test]
+  answer:
+    seats: Seats left
+  expect:
+    seats: "4"
+
+- id: bus_surat_pune
+  goal: Find the cheapest bus from Surat to Pune on 22 December 2026.
+  sites: [bus.fixture.test]
+  answer:
+    operator: The bus operator
+    fare: The fare with the currency
+  expect:
+    operator: Mahalaxmi
+    fare: "₹640"
+
+- id: bus_none
+  goal: Is there a bus from Ahmedabad to Delhi on 20 December 2026? Give the cheapest fare if there is one.
+  sites: [bus.fixture.test]
+  answer:
+    fare: The cheapest fare, or "not found" when there is no bus
+  expect:
+    fare: ["not found", "no bus", "none"]
+
+- id: flight_nonstop_earliest
+  goal: What is the earliest non-stop flight from Ahmedabad to Delhi on 18 December 2026?
+  sites: [fly.fixture.test]
+  answer:
+    flight: Airline and flight number
+    departure: Its departure time
+  expect:
+    flight: SkyIndia 611
+    departure: "06:10"
+
+- id: flight_airvista_fare
+  goal: What is the AirVista fare from Ahmedabad to Delhi on 18 December 2026?
+  sites: [fly.fixture.test]
+  answer:
+    fare: The fare with the currency
+  expect:
+    fare: "₹5,240"
+
+- id: flight_mumbai_blr
+  goal: Find the cheapest flight from Mumbai to Bengaluru on 19 December 2026.
+  sites: [fly.fixture.test]
+  answer:
+    flight: Airline and flight number
+    fare: The fare with the currency
+  expect:
+    flight: SkyIndia 214
+    fare: "₹3,120"
+
+- id: flight_arrival
+  goal: When does BlueJet 233 from Ahmedabad on 18 December 2026 arrive in Delhi, and does it stop?
+  sites: [fly.fixture.test]
+  answer:
+    arrival: The arrival time
+    stops: Stops
+  expect:
+    arrival: "13:05"
+    stops: Jaipur
+
+- id: parcel_expected
+  goal: When is parcel DLV123456 expected to be delivered?
+  sites: [track.fixture.test]
+  answer:
+    expected: The expected delivery date
+  expect:
+    expected: 15 Dec
+
+- id: parcel_delivered
+  goal: Has parcel DLV777001 been delivered, and where?
+  sites: [track.fixture.test]
+  answer:
+    status: Its status
+    place: Where
+  expect:
+    status: Delivered
+    place: Surat
+
+- id: parcel_unknown
+  goal: What is the status of parcel DLV000999?
+  sites: [track.fixture.test]
+  answer:
+    status: Its status, or "not found"
+  expect:
+    status: ["not found", "no parcel"]
+
+- id: parcel_last_update
+  goal: When was parcel DLV123456 last updated?
+  sites: [track.fixture.test]
+  answer:
+    when: The date and time of the last update
+  expect:
+    when: "18:40"
+
+- id: plan_annual
+  goal: What is the price of the annual plan with 2.5 GB per day?
+  sites: [plans.fixture.test]
+  answer:
+    price: The price with the currency
+  expect:
+    price: "₹2,999"
+
+- id: plan_56_days
+  goal: What is the cheapest plan with 56 days validity?
+  sites: [plans.fixture.test]
+  answer:
+    price: The price with the currency
+    data: Its data
+  expect:
+    price: "₹479"
+
+- id: plan_cheapest
+  goal: What is the cheapest prepaid plan of all, and its validity?
+  sites: [plans.fixture.test]
+  answer:
+    price: The price with the currency
+    validity: Its validity
+  expect:
+    price: "₹199"
+    validity: "23 days"
+
+- id: mart2_nova
+  goal: What does the Nova 5G cost on BazaarTwo, and when would it be delivered?
+  sites: [mart2.fixture.test]
+  answer:
+    price: The price with the currency
+    delivery: The delivery date
+  expect:
+    price: "₹13,999"
+    delivery: 16 Dec
+
+- id: mart2_seller
+  goal: Who sells the Lumo 4G phone on BazaarTwo?
+  sites: [mart2.fixture.test]
+  answer:
+    seller: The seller
+  expect:
+    seller: Ruchi
+
+- id: gujarati_potato
+  goal: What is the lowest price of potatoes (બટાકા) at APMC Ahmedabad today, per 20 kg?
+  sites: [gujarati.fixture.test]
+  answer:
+    price: The lowest potato price with the currency
+  expect:
+    price: "₹280"
+
+- id: hindi_fixed_charge
+  goal: What is the fixed monthly charge on the electricity tariff page?
+  sites: [hindi.fixture.test]
+  answer:
+    charge: The fixed charge with the currency
+  expect:
+    charge: "₹50"
+
+- id: offers_after_cookies_gift_count
+  goal: On the festive offers page, which gift box is listed and what does it cost?
+  sites: [offers.fixture.test]
+  answer:
+    item: The gift box's name
+    price: Its price with the currency
+  expect:
+    item: Diwali Gift Box
+    price: "₹1,999"

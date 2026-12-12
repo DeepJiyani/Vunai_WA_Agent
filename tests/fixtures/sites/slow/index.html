@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Gold rates today - FixtureRates</title></head>
+<body><h1>Gold rates today</h1><p id="state">Loading rates...</p><div id="rates"></div>
+<script>
+fetch("/slow-rates.json").then(r => r.json()).then(d => {
+  document.getElementById("state").textContent = "Updated " + d.updated;
+  document.getElementById("rates").innerHTML = "<table><tr><th>City</th><th>24K per 10 g</th><th>22K per 10 g</th></tr>" +
+    d.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("") + "</table>";
+});
+</script></body></html>

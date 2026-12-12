@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Flights - FixtureFly</title></head>
+<body>
+<a href="/">Change search</a>
+<h1 id="route"></h1>
+<ul id="list"></ul>
+<script>
+const qs = new URLSearchParams(location.search);
+const key = `${qs.get("from")}|${qs.get("to")}|${qs.get("date")}`;
+const DATA = {
+  "Ahmedabad|Delhi|2026-12-18": [
+    {air: "SkyIndia 611", dep: "06:10", arr: "07:55", stops: "Non-stop", fare: "₹4,870"},
+    {air: "BlueJet 233", dep: "09:40", arr: "13:05", stops: "1 stop via Jaipur", fare: "₹3,990"},
+    {air: "AirVista 908", dep: "18:25", arr: "20:10", stops: "Non-stop", fare: "₹5,240"},
+  ],
+  "Mumbai|Bengaluru|2026-12-19": [
+    {air: "BlueJet 501", dep: "07:00", arr: "08:45", stops: "Non-stop", fare: "₹3,450"},
+    {air: "SkyIndia 214", dep: "12:30", arr: "14:10", stops: "Non-stop", fare: "₹3,120"},
+  ],
+};
+document.getElementById("route").textContent = `${qs.get("from")} to ${qs.get("to")}, ${qs.get("date")}`;
+const rows = DATA[key];
+document.getElementById("list").innerHTML = rows
+  ? rows.map(f => `<li><strong>${f.air}</strong> departs ${f.dep}, arrives ${f.arr}, ${f.stops}, fare ${f.fare} <button>Book</button></li>`).join("")
+  : "<li>No flights found.</li>";
+</script>
+</body></html>

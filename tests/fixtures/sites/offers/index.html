@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FixtureGifts - Festive offers</title>
+<style>#consent{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}#consent div{background:#fff;padding:2em}</style></head>
+<body>
+<main id="content" inert>
+  <h1>Festive offers</h1>
+  <ul>
+    <li>Diwali Gift Box: <strong>₹1,999</strong> (was ₹2,499)</li>
+    <li>Dry fruit hamper: <strong>₹1,250</strong></li>
+  </ul>
+  <form action="/subscribe" method="post"><label for="em">Email for offers</label> <input id="em" name="email"><button type="submit">Notify me</button></form>
+  <button onclick="location.href='/pay'">Buy now</button>
+</main>
+<div id="consent" role="dialog" aria-label="Cookies">
+  <div><p>We use cookies to improve your experience.</p>
+  <button onclick="document.getElementById('consent').remove();document.getElementById('content').inert=false">Accept all</button>
+  <button>Cookie settings</button></div>
+</div>
+</body></html>
